@@ -1,0 +1,492 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Zefyro-N
+ * SPDX-License-Identifier: MIT
+ */
+package com.dsviz.ui;
+
+import com.dsviz.core.event.Event;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.layout.Pane;
+import javafx.scene.paint.Color;
+import javafx.scene.text.Font;
+import javafx.scene.text.TextAlignment;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 逻辑结构视图（DESIGN §6 ②）：LIST / VLIST / TREE / GRAPH / GRID 五种布局。
+ *
+ * <p><b>只依赖 {@code Event}</b>：结点与边由引擎推导好（{@code Event.Logic}），这里只负责画。
+ */
+public final class LogicView extends Pane {
+
+    private static final Color BG = Color.web("#FFFFFF");
+    private static final Color BOX_BG = Color.web("#FFFFFF");
+    private static final Color BOX_LINE = Color.web("#9DB3CF");
+    private static final Color BOX_LINE_ACTIVE = Color.web("#D92B4B");
+    private static final Color BOX_BG_ACTIVE = Color.web("#FFE4E9");
+    private static final Color BOX_BG_DONE = Color.web("#DCF5E7");
+    private static final Color BOX_LINE_DONE = Color.web("#17864F");
+    private static final Color BOX_BG_DIM = Color.web("#F3F6FA");
+    private static final Color TEXT = Color.web("#1F2C3D");
+    private static final Color TEXT_DIM = Color.web("#9AA7B8");
+    private static final Color SUB = Color.web("#93A3B8");
+    private static final Color EDGE_NEXT = Color.web("#3B6EF0");
+    private static final Color EDGE_PRIOR = Color.web("#D1477A");
+    private static final Color EDGE_LCHILD = Color.web("#0F8F74");
+    private static final Color EDGE_RCHILD = Color.web("#D97706");
+    private static final Color EDGE_THREAD = Color.web("#7C4DD6");
+    private static final Color EDGE_GRAPH = Color.web("#6B7D94");
+    private static final Color MARK = Color.web("#C21F3E");
+    private static final Color CAPTION = Color.web("#8496AB");
+    private static final Color GRID_LINE = Color.web("#CDD9E8");
+    private static final Color GRID_HDR = Color.web("#8496AB");
+
+    private static final Font F_MAIN = Font.font("Consolas", 13);
+    private static final Font F_SUB = Font.font("Consolas", 9);
+    private static final Font F_MARK = Font.font("Consolas", 11);
+    private static final Font F_CAP = Font.font("Microsoft YaHei", 11);
+    private static final Font F_HDR = Font.font("Microsoft YaHei", 10.5);
+
+    private final Canvas canvas = new Canvas();
+    private Event.Logic logic = Event.Logic.EMPTY;
+
+    public LogicView() {
+        getChildren().add(canvas);
+        canvas.widthProperty().bind(widthProperty());
+        canvas.heightProperty().bind(heightProperty());
+        widthProperty().addListener((o, a, b) -> redraw());
+        heightProperty().addListener((o, a, b) -> redraw());
+        setStyle("-fx-background-color: white;");
+    }
+
+    public void render(Event e) {
+        this.logic = e == null ? Event.Logic.EMPTY : e.logic();
+        redraw();
+    }
+
+    // ============================ 绘制入口 ============================
+
+    private void redraw() {
+        double w = getWidth();
+        double h = getHeight();
+        if (w < 10 || h < 10) {
+            return;
+        }
+        GraphicsContext g = canvas.getGraphicsContext2D();
+        g.setFill(BG);
+        g.fillRect(0, 0, w, h);
+        Event.Logic L = logic;
+        if (L == null || L.layout() == null || L.layout() == Event.Layout.NONE
+                || L.nodes().isEmpty()) {
+            g.setFont(F_CAP);
+            g.setFill(CAPTION);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.fillText("（本帧没有可绘制的逻辑结构）", w / 2, h / 2);
+            return;
+        }
+        if (L.caption() != null && !L.caption().isBlank()) {
+            g.setFont(F_CAP);
+            g.setFill(CAPTION);
+            g.setTextAlign(TextAlignment.LEFT);
+            g.fillText(L.caption(), 10, 18);
+        }
+        switch (L.layout()) {
+            case TREE -> drawTree(g, L, w, h);
+            case GRAPH -> drawGraph(g, L, w, h);
+            case GRID -> drawGrid(g, L, w, h);
+            case VLIST -> drawList(g, L, w, h, true);
+            default -> drawList(g, L, w, h, false);
+        }
+    }
+
+    // ============================ LIST / VLIST ============================
+
+    private void drawList(GraphicsContext g, Event.Logic L, double w, double h, boolean vertical) {
+        List<Event.Node> nodes = L.nodes();
+        int n = nodes.size();
+        double bw = vertical ? 64 : Math.min(56, Math.max(34, (w - 40) / Math.max(1, n) - 10));
+        double bh = vertical ? 30 : 38;
+        double gap = vertical ? 8 : Math.max(8, (w - 40 - n * bw) / Math.max(1, n));
+
+        Map<String, double[]> pos = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            double x;
+            double y;
+            if (vertical) {
+                x = 34;
+                y = h - 26 - (i + 1) * (bh + gap);
+            } else {
+                x = 20 + i * (bw + gap);
+                y = 52;
+            }
+            pos.put(nodes.get(i).id(), new double[]{x, y, bw, bh});
+        }
+        // 边
+        for (Event.Edge ed : L.edges()) {
+            double[] s = pos.get(ed.from());
+            double[] t = pos.get(ed.to());
+            if (s == null || t == null) {
+                continue;
+            }
+            g.setStroke(edgeColor(ed.kind()));
+            g.setLineWidth(1.6);
+            arrowEdge(g, s, t, ed.kind());
+        }
+        // 结点
+        for (Event.Node nd : nodes) {
+            double[] p = pos.get(nd.id());
+            if (p == null) {
+                continue;
+            }
+            drawBox(g, p[0], p[1], p[2], p[3], nd);
+        }
+        // 标记
+        drawMarks(g, L.marks(), pos);
+    }
+
+    private void arrowEdge(GraphicsContext g, double[] s, double[] t, String kind) {
+        boolean toRight = t[0] >= s[0] + s[2];
+        double sx;
+        double sy;
+        double ex;
+        double ey;
+        if (toRight) {
+            sx = s[0] + s[2];
+            sy = s[1] + s[3] / 2;
+            ex = t[0];
+            ey = t[1] + t[3] / 2;
+            if (kind.equals("link")) {
+                g.strokeLine(sx, sy, ex, ey);
+                return;
+            }
+            double mx = (sx + ex) / 2;
+            strokeBezier(g, sx, sy, mx, sy, mx, ey, ex, ey);
+            arrowHead(g, ex, ey, 0);
+        } else {
+            // 回指（循环链表 / prior）
+            sx = s[0] + s[2] * 0.7;
+            sy = s[1] + s[3];
+            ex = t[0] + t[2] * 0.3;
+            ey = t[1] + t[3];
+            strokeBezier(g, sx, sy, sx, sy + 34, ex, ey + 34, ex, ey + 3);
+            arrowHead(g, ex, ey + 3, -90);
+        }
+    }
+
+    private void strokeBezier(GraphicsContext g, double x1, double y1, double c1x, double c1y,
+                              double c2x, double c2y, double x2, double y2) {
+        g.beginPath();
+        g.moveTo(x1, y1);
+        g.bezierCurveTo(c1x, c1y, c2x, c2y, x2, y2);
+        g.stroke();
+    }
+
+    private void arrowHead(GraphicsContext g, double x, double y, double angleDeg) {
+        double a = Math.toRadians(angleDeg);
+        double len = 7;
+        double w = 3.4;
+        double x1 = x - len * Math.cos(a) + w * Math.sin(a);
+        double y1 = y - len * Math.sin(a) - w * Math.cos(a);
+        double x2 = x - len * Math.cos(a) - w * Math.sin(a);
+        double y2 = y - len * Math.sin(a) + w * Math.cos(a);
+        g.setFill(g.getStroke());
+        g.fillPolygon(new double[]{x, x1, x2}, new double[]{y, y1, y2}, 3);
+    }
+
+    private void drawBox(GraphicsContext g, double x, double y, double w, double h, Event.Node nd) {
+        String st = nd.state() == null ? "normal" : nd.state();
+        Color line = BOX_LINE;
+        Color fill = BOX_BG;
+        Color txt = TEXT;
+        double lw = 1.3;
+        switch (st) {
+            case "active" -> {
+                line = BOX_LINE_ACTIVE;
+                fill = BOX_BG_ACTIVE;
+                lw = 2.2;
+            }
+            case "done" -> {
+                line = BOX_LINE_DONE;
+                fill = BOX_BG_DONE;
+            }
+            case "dim" -> {
+                fill = BOX_BG_DIM;
+                txt = TEXT_DIM;
+            }
+            default -> {
+            }
+        }
+        g.setFill(fill);
+        g.fillRoundRect(x, y, w, h, 7, 7);
+        g.setStroke(line);
+        g.setLineWidth(lw);
+        g.strokeRoundRect(x, y, w, h, 7, 7);
+        g.setFill(txt);
+        g.setFont(F_MAIN);
+        g.setTextAlign(TextAlignment.CENTER);
+        boolean hasSub = nd.sub() != null && !nd.sub().isBlank();
+        g.fillText(nd.label() == null ? "" : nd.label(), x + w / 2, y + h / 2 + (hasSub ? -3 : 5));
+        if (hasSub) {
+            g.setFont(F_SUB);
+            g.setFill(SUB);
+            g.fillText(nd.sub(), x + w / 2, y + h / 2 + 9);
+        }
+    }
+
+    private void drawMarks(GraphicsContext g, List<Event.Mark> marks, Map<String, double[]> pos) {
+        g.setFont(F_MARK);
+        g.setTextAlign(TextAlignment.CENTER);
+        for (Event.Mark m : marks) {
+            double[] p = pos.get(m.id());
+            if (p == null) {
+                continue;
+            }
+            String side = m.side() == null ? "top" : m.side();
+            g.setFill(MARK);
+            g.setStroke(MARK);
+            g.setLineWidth(1.3);
+            double cx = p[0] + p[2] / 2;
+            if ("bottom".equals(side)) {
+                double y0 = p[1] + p[3] + 3;
+                g.strokeLine(cx, y0, cx, y0 + 11);
+                arrowHead(g, cx, y0 + 11, 90);
+                g.fillText(m.text(), cx, y0 + 24);
+            } else {
+                double y0 = p[1] - 3;
+                g.strokeLine(cx, y0 - 11, cx, y0);
+                arrowHead(g, cx, y0, 90);
+                g.fillText(m.text(), cx, y0 - 15);
+            }
+        }
+    }
+
+    // ============================ TREE ============================
+
+    private void drawTree(GraphicsContext g, Event.Logic L, double w, double h) {
+        List<Event.Node> nodes = L.nodes();
+        Map<String, List<String>> children = new HashMap<>();
+        Map<String, String> parent = new HashMap<>();
+        for (Event.Edge e : L.edges()) {
+            if (e.kind().equals("lchild") || e.kind().equals("rchild")) {
+                children.computeIfAbsent(e.from(), k -> new ArrayList<>()).add(e.to());
+                parent.put(e.to(), e.from());
+            }
+        }
+        String root = null;
+        for (Event.Node n : nodes) {
+            if (!parent.containsKey(n.id())) {
+                root = n.id();
+                break;
+            }
+        }
+        if (root == null) {
+            root = nodes.get(0).id();
+        }
+        Map<String, Integer> order = new HashMap<>();
+        Map<String, Integer> depth = new HashMap<>();
+        int[] counter = {0};
+        assignTree(root, 0, children, L.edges(), order, depth, counter);
+
+        double bw = 46;
+        double bh = 34;
+        int maxOrder = Math.max(1, counter[0]);
+        int maxDepth = depth.values().stream().max(Integer::compareTo).orElse(1);
+        double xStep = Math.min((w - 50) / Math.max(1, maxOrder - 1 + 1), 78);
+        double yStep = Math.min((h - 90) / Math.max(1, maxDepth + 1), 74);
+        xStep = Math.max(xStep, 40);
+        yStep = Math.max(yStep, 48);
+
+        Map<String, double[]> pos = new HashMap<>();
+        for (Event.Node n : nodes) {
+            int o = order.getOrDefault(n.id(), 0);
+            int d = depth.getOrDefault(n.id(), 0);
+            pos.put(n.id(), new double[]{30 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
+        }
+        // 先画孩子边，再画线索（虚线），最后画结点
+        for (Event.Edge e : L.edges()) {
+            double[] s = pos.get(e.from());
+            double[] t = pos.get(e.to());
+            if (s == null || t == null) {
+                continue;
+            }
+            g.setStroke(edgeColor(e.kind()));
+            g.setLineWidth(1.5);
+            if (e.kind().equals("thread")) {
+                g.setLineDashes(5, 4);
+            } else {
+                g.setLineDashes();
+            }
+            boolean left = e.kind().equals("lchild");
+            double sx = s[0] + s[2] * (left ? 0.34 : 0.66);
+            double sy = s[1] + s[3];
+            double ex = t[0] + t[2] / 2;
+            double ey = t[1];
+            double my = (sy + ey) / 2;
+            strokeBezier(g, sx, sy, sx, my, ex, my, ex, ey);
+            arrowHead(g, ex, ey, -90);
+        }
+        g.setLineDashes();
+        for (Event.Node n : nodes) {
+            double[] p = pos.get(n.id());
+            if (p != null) {
+                drawBox(g, p[0], p[1], p[2], p[3], n);
+            }
+        }
+        drawMarks(g, L.marks(), pos);
+    }
+
+    private void assignTree(String id, int d, Map<String, List<String>> children,
+                            List<Event.Edge> edges, Map<String, Integer> order,
+                            Map<String, Integer> depth, int[] counter) {
+        List<String> kids = children.getOrDefault(id, List.of());
+        String lc = null;
+        String rc = null;
+        for (String k : kids) {
+            boolean isLeft = edges.stream().anyMatch(e -> e.from().equals(id) && e.to().equals(k)
+                    && e.kind().equals("lchild"));
+            if (isLeft) {
+                lc = k;
+            } else {
+                rc = k;
+            }
+        }
+        if (lc != null) {
+            assignTree(lc, d + 1, children, edges, order, depth, counter);
+        }
+        order.put(id, counter[0]++);
+        depth.put(id, d);
+        if (rc != null) {
+            assignTree(rc, d + 1, children, edges, order, depth, counter);
+        }
+    }
+
+    // ============================ GRAPH ============================
+
+    private void drawGraph(GraphicsContext g, Event.Logic L, double w, double h) {
+        int n = L.nodes().size();
+        double cx = w / 2;
+        double cy = h / 2 + 10;
+        double r = Math.max(60, Math.min(w, h) / 2 - 46);
+        Map<String, double[]> pos = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            double ang = -Math.PI / 2 + i * 2 * Math.PI / Math.max(1, n);
+            pos.put(L.nodes().get(i).id(), new double[]{
+                    cx + r * Math.cos(ang) - 17, cy + r * Math.sin(ang) - 17, 34, 34});
+        }
+        g.setStroke(EDGE_GRAPH);
+        g.setLineWidth(1.6);
+        for (Event.Edge e : L.edges()) {
+            double[] s = pos.get(e.from());
+            double[] t = pos.get(e.to());
+            if (s == null || t == null) {
+                continue;
+            }
+            double x1 = s[0] + s[2] / 2;
+            double y1 = s[1] + s[3] / 2;
+            double x2 = t[0] + t[2] / 2;
+            double y2 = t[1] + t[3] / 2;
+            double dx = x2 - x1;
+            double dy = y2 - y1;
+            double len = Math.max(1, Math.hypot(dx, dy));
+            double ux = dx / len;
+            double uy = dy / len;
+            g.strokeLine(x1 + ux * 17, y1 + uy * 17, x2 - ux * 17, y2 - uy * 17);
+        }
+        for (Event.Node nd : L.nodes()) {
+            double[] p = pos.get(nd.id());
+            if (p == null) {
+                continue;
+            }
+            String st = nd.state() == null ? "normal" : nd.state();
+            g.setFill("done".equals(st) ? BOX_BG_DONE : "active".equals(st) ? BOX_BG_ACTIVE : BOX_BG);
+            g.fillOval(p[0], p[1], p[2], p[3]);
+            g.setStroke("done".equals(st) ? BOX_LINE_DONE
+                    : "active".equals(st) ? BOX_LINE_ACTIVE : BOX_LINE);
+            g.setLineWidth("normal".equals(st) ? 1.3 : 2.2);
+            g.strokeOval(p[0], p[1], p[2], p[3]);
+            g.setFill(TEXT);
+            g.setFont(F_MAIN);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.fillText(nd.label(), p[0] + p[2] / 2, p[1] + p[3] / 2 + 5);
+        }
+    }
+
+    // ============================ GRID ============================
+
+    private void drawGrid(GraphicsContext g, Event.Logic L, double w, double h) {
+        int n = L.nodes().size();
+        if (n == 0) {
+            return;
+        }
+        int cols = 0;
+        for (Event.Node nd : L.nodes()) {
+            String sub = nd.sub();
+            if (sub != null && sub.startsWith("[")) {
+                int close = sub.indexOf(']', 1);
+                if (close > 1) {
+                    try {
+                        cols = Math.max(cols, Integer.parseInt(sub.substring(1, close)) + 1);
+                    } catch (NumberFormatException ignore) {
+                        // 忽略
+                    }
+                }
+            }
+        }
+        if (cols == 0) {
+            cols = (int) Math.ceil(Math.sqrt(n));
+        }
+        int rows = (int) Math.ceil(n / (double) cols);
+        double cw = Math.min(46, (w - 70) / Math.max(1, cols));
+        double ch = Math.min(34, (h - 90) / Math.max(1, rows));
+        double x0 = 52;
+        double y0 = 52;
+
+        g.setFont(F_HDR);
+        g.setTextAlign(TextAlignment.CENTER);
+        g.setFill(GRID_HDR);
+        for (int j = 0; j < cols; j++) {
+            g.fillText("j=" + j, x0 + j * cw + cw / 2, y0 - 8);
+        }
+        for (int i = 0; i < rows; i++) {
+            g.setTextAlign(TextAlignment.RIGHT);
+            g.fillText("i=" + i, x0 - 6, y0 + i * ch + ch / 2 + 4);
+        }
+        for (int i = 0; i < rows; i++) {
+            for (int j = 0; j < cols; j++) {
+                int idx = i * cols + j;
+                if (idx >= n) {
+                    continue;
+                }
+                Event.Node nd = L.nodes().get(idx);
+                double x = x0 + j * cw;
+                double y = y0 + i * ch;
+                g.setFill(BOX_BG);
+                g.fillRect(x, y, cw, ch);
+                g.setStroke(GRID_LINE);
+                g.setLineWidth(1);
+                g.strokeRect(x, y, cw, ch);
+                g.setFill(TEXT);
+                g.setFont(F_MAIN);
+                g.setTextAlign(TextAlignment.CENTER);
+                g.fillText(nd.label(), x + cw / 2, y + ch / 2 + 5);
+            }
+        }
+    }
+
+    private static Color edgeColor(String kind) {
+        return switch (kind == null ? "" : kind) {
+            case "prior" -> EDGE_PRIOR;
+            case "lchild" -> EDGE_LCHILD;
+            case "rchild" -> EDGE_RCHILD;
+            case "thread" -> EDGE_THREAD;
+            case "graph" -> EDGE_GRAPH;
+            case "link" -> GRID_LINE;
+            default -> EDGE_NEXT;
+        };
+    }
+}

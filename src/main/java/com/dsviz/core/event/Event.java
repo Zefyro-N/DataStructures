@@ -21,7 +21,49 @@ import java.util.List;
  */
 public record Event(int seq, int line, int col, Kind kind,
                     List<FrameInfo> frames, List<VarView> vars, List<BlockView> blocks,
-                    String note, String output, List<StatView> stats, int repeat) {
+                    String note, String output, List<StatView> stats, int repeat,
+                    Logic logic) {
+
+    /** 逻辑结构视图的布局形态（DESIGN §6.1）。 */
+    public enum Layout {
+        /** 横向链表 / 数组序列 */
+        LIST,
+        /** 垂直结构（栈） */
+        VLIST,
+        /** 树 */
+        TREE,
+        /** 图 */
+        GRAPH,
+        /** 二维表格（矩阵 / 邻接矩阵 / 二维数组） */
+        GRID,
+        /** 无法推断，不画 */
+        NONE
+    }
+
+    /**
+     * 逻辑结构快照。
+     *
+     * <p><b>为什么由引擎提供而不是让视图去猜</b>：「逻辑结构」是程序数据的事实（哪两个结点有边），
+     * 不是渲染细节。引擎手里有类型信息，能从一个真实的内存块集合中安全地推导出结点与边；
+     * 让视图用启发式去猜，一定会在邻接表/线索树这类地方猜错。视图仍<b>只依赖 Event</b>。
+     */
+    public record Logic(Layout layout, List<Node> nodes, List<Edge> edges,
+                        List<Mark> marks, String caption) {
+
+        public static final Logic EMPTY = new Logic(Layout.NONE, List.of(), List.of(), List.of(), "");
+    }
+
+    /** 逻辑结点。{@code state}: normal / active / done / dim / dead。 */
+    public record Node(String id, String label, String sub, String state) {
+    }
+
+    /** 逻辑边。{@code kind}: next / prior / lchild / rchild / thread / link / graph。 */
+    public record Edge(String from, String to, String kind, String label) {
+    }
+
+    /** 指针标注（如 head / top / front / rear / p）。{@code side}: top / bottom / left / right。 */
+    public record Mark(String id, String text, String side) {
+    }
 
     /** 调用栈的一层。 */
     public record FrameInfo(String func, int line, int col, int depth) {
@@ -38,15 +80,14 @@ public record Event(int seq, int line, int col, Kind kind,
     }
 
     /** 内存块里的一个单元格。{@code ref} 指向另一个块的 id（指针域）。 */
-    public record CellView(String k, String v, String ref, String state, String flag) {
+    public record CellView(String k, String v, String ref, String state, String flag, int addr) {
     }
 
     /** 统计项（n / 移动次数 / 比较次数 …）。 */
     public record StatView(String k, String v) {
     }
 
-    /** 给人看的单行摘要（事件调试面板用，P2 由四视图取代）。 */
-    public String summary() {
+    /** 给人看的单行摘要（事件调试面板用，P2 由四视图取代）。 */    public String summary() {
         StringBuilder sb = new StringBuilder();
         sb.append('#').append(seq)
                 .append(" L").append(line).append(':').append(col)

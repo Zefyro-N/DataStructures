@@ -108,6 +108,9 @@ public final class Value {
         if (type instanceof CType.Struct || type instanceof CType.Arr) {
             return String.format("0x%04X", (int) bits);
         }
+        if (type instanceof CType.Ptr) {
+            return ((int) bits) == 0 ? "NULL" : String.format("0x%04X", (int) bits);
+        }
         if (type == CType.DOUBLE || type == CType.FLOAT) {
             return String.valueOf(asDouble());
         }

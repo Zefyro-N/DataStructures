@@ -1,0 +1,22 @@
+{
+  "entry": "ListInsert",
+  "args": {
+    "L": {
+      "init": "linklist",
+      "params": {
+        "elem": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ]
+      }
+    },
+    "i": 3,
+    "e": "x"
+  },
+  "view": {
+    "layout": "LIST",
+    "root": "L"
+  }
+}

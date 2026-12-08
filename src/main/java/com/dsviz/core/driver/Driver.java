@@ -106,6 +106,14 @@ public final class Driver {
 
         Interpreter interp = new Interpreter(new Budget(), recorder, PREAMBLE);
         interp.strictBounds = strictBounds;
+        if (cfg != null && cfg.viewLayout != null) {
+            try {
+                interp.configureView(com.dsviz.core.event.Event.Layout.valueOf(
+                        cfg.viewLayout.trim().toUpperCase()), cfg.viewRoot);
+            } catch (IllegalArgumentException ignore) {
+                // 写错的布局名就当没写，自动推断
+            }
+        }
         interp.init(compiled.checked());
 
         String entry = null;
@@ -192,127 +200,21 @@ public final class Driver {
     }
 
     /** 引用形参：必须在堆上造出真实对象，返回它的左值（别名绑定）。 */
+    /** 引用形参：必须在堆上造出真实对象/单元，返回它的左值（别名绑定）。 */
     private static LValue buildObjectArg(Interpreter interp, CType type, JsonNode node, String name) {
-        if (type instanceof CType.Struct st) {
-            LValue lv = interp.allocateHeapObject(type, "init:" + st.display());
-            fillStruct(interp.mem(), lv.addr(), st.def, node, name);
-            return lv;
+        com.dsviz.core.runtime.Value v = InitBuilder.build(interp, type, node, name);
+        if (type instanceof CType.Struct || type instanceof CType.Arr) {
+            return new LValue.Cell(interp.mem(), v.asInt(), type);
         }
-        if (type instanceof CType.Arr arr) {
-            LValue lv = interp.allocateHeapObject(type, "init:array");
-            fillArray(interp.mem(), lv.addr(), arr, node, name);
-            return lv;
-        }
-        // 标量引用（很少见）：分配一个堆单元
-        LValue lv = interp.allocateHeapObject(type, "init:" + name);
-        lv.set(scalarFrom(type, node, name));
-        return lv;
+        LValue cell = interp.allocateHeapObject(type, "init:" + name);
+        cell.set(v);
+        return cell;
     }
 
     private static com.dsviz.core.runtime.Value buildValueArg(Interpreter interp, CType type,
                                                                JsonNode node, String name) {
-        if (type instanceof CType.Struct st) {
-            LValue lv = interp.allocateHeapObject(type, "init:" + st.display());
-            fillStruct(interp.mem(), lv.addr(), st.def, node, name);
-            return com.dsviz.core.runtime.Value.ofAggregate(type, lv.addr());
-        }
-        if (type instanceof CType.Arr arr) {
-            LValue lv = interp.allocateHeapObject(type, "init:array");
-            fillArray(interp.mem(), lv.addr(), arr, node, name);
-            return com.dsviz.core.runtime.Value.ofAggregate(type, lv.addr());
-        }
-        return scalarFrom(type, node, name);
+        return InitBuilder.build(interp, type, node, name);
     }
-
-    private static com.dsviz.core.runtime.Value scalarFrom(CType type, JsonNode node, String name) {
-        if (node == null || node.isNull()) {
-            return com.dsviz.core.runtime.Value.zero(type);
-        }
-        if (type == CType.CHAR) {
-            if (node.isTextual()) {
-                return com.dsviz.core.runtime.Value.ofChar(node.asText().isEmpty() ? 0
-                        : node.asText().charAt(0));
-            }
-            return com.dsviz.core.runtime.Value.ofChar(node.asInt());
-        }
-        if (type == CType.DOUBLE || type == CType.FLOAT) {
-            if (node.isTextual()) {
-                return com.dsviz.core.runtime.Value.ofDouble(Double.parseDouble(node.asText()));
-            }
-            return com.dsviz.core.runtime.Value.ofDouble(node.asDouble());
-        }
-        if (type instanceof CType.Ptr || type instanceof CType.Arr) {
-            return com.dsviz.core.runtime.Value.zero(type);
-        }
-        // int：允许写 "x"（按 ElemType 语义取字符码），也允许写数字
-        if (node.isTextual()) {
-            String s = node.asText();
-            if (s.length() == 1) {
-                return com.dsviz.core.runtime.Value.ofInt(s.charAt(0));
-            }
-            try {
-                return com.dsviz.core.runtime.Value.ofInt(Integer.parseInt(s));
-            } catch (NumberFormatException ex) {
-                throw DsvizError.compile(0, 0,
-                        "实参 '" + name + "' 的值 '" + s + "' 既不是整数也不是单个字符", null);
-            }
-        }
-        return com.dsviz.core.runtime.Value.ofInt(node.asInt());
-    }
-
-    // ============================ 初始结构 ============================
-
-    private static void fillStruct(Mem mem, int base, StructDef def, JsonNode node, String name) {
-        JsonNode params = node == null ? null : node.path("params");
-        if (params == null || !params.isObject()) {
-            return;
-        }
-        FieldInfo elemF = def.fields.get("elem");
-        if (elemF != null && elemF.type instanceof CType.Arr arr && params.has("elem")) {
-            int i = 0;
-            for (JsonNode e : params.path("elem")) {
-                writeScalar(mem, base + elemF.offset + i * Math.max(1, arr.elem.size()), arr.elem, e);
-                i++;
-            }
-        }
-        FieldInfo lenF = def.fields.get("length");
-        if (lenF != null) {
-            int len = params.has("length") ? params.path("length").asInt()
-                    : params.path("elem").size();
-            mem.writeInt(base + lenF.offset, len);
-        }
-    }
-
-    private static void fillArray(Mem mem, int base, CType.Arr arr, JsonNode node, String name) {
-        JsonNode params = node == null ? null : node.path("params");
-        if (params == null || !params.has("elem")) {
-            return;
-        }
-        int i = 0;
-        for (JsonNode e : params.path("elem")) {
-            if (i >= arr.len) {
-                break;
-            }
-            writeScalar(mem, base + i * Math.max(1, arr.elem.size()), arr.elem, e);
-            i++;
-        }
-    }
-
-    private static void writeScalar(Mem mem, int addr, CType type, JsonNode e) {
-        if (type == CType.CHAR) {
-            mem.writeByte(addr, (byte) (e.isTextual() && !e.asText().isEmpty()
-                    ? e.asText().charAt(0) : e.asInt()));
-            return;
-        }
-        if (type == CType.DOUBLE || type == CType.FLOAT) {
-            mem.writeDouble(addr, e.isTextual() ? Double.parseDouble(e.asText()) : e.asDouble());
-            return;
-        }
-        mem.writeInt(addr, e.isTextual() && e.asText().length() == 1
-                ? e.asText().charAt(0) : e.asInt());
-    }
-
-    // ============================ 资源 ============================
 
     private static String loadPreamble() {
         return resource("/preamble.c");

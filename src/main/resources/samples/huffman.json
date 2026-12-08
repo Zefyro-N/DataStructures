@@ -1,0 +1,7 @@
+{
+  "entry": "HuffmanDemo",
+  "args": {
+    "n": 4
+  },
+  "view": "LIST"
+}

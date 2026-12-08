@@ -152,3 +152,52 @@ L4 视图层    CodeView / LogicView / MemView / CallStackView（P2 起）+ Play
 | 日期 | 变更 |
 |---|---|
 | 2026-12-08 | 建立：git 基线（legacy 归档）、Maven 工程骨架、硬约束与实现约定落定 |
+| 2026-12-08 | **P2**：四视图接入（LogicView / MemView / CallStackView，删除事件面板）；技术债 #5（数组展开）与 #2（frames[0] 行号）修复；26 个示例；四条诊断开关 |
+
+---
+
+## 10. P2 视图设计
+
+### 10.1 `Event.Logic`：逻辑结构由引擎提供
+
+「哪两个结点有边」是程序数据的事实，不是渲染细节。引擎手里有类型 + 指针值，能安全推导；
+若让视图用启发式去猜，邻接表 / 线索树必然猜错。因此 `Event` 多了一个 `logic` 字段：
+
+```java
+record Logic(Layout layout, List<Node> nodes, List<Edge> edges,
+             List<Mark> marks, String caption) {}
+record Node(String id, String label, String sub, String state) {}
+record Edge(String from, String to, String kind, String label) {}
+record Mark(String id, String text, String side) {}
+```
+
+布局：`LIST / VLIST / TREE / GRAPH / GRID / NONE`；边 kind：`next/prior/lchild/rchild/thread/link/graph`。
+视图仍**只依赖 `core.event`**（不 import parser/runtime/type）。
+
+### 10.2 推导规则（`core/runtime/LogicBuilder`）
+
+| 识别 | 布局 | 说明 |
+|---|---|---|
+| 结构体含 `lchild/rchild` | TREE | 根 = 该变量；`ltag/rtag==1` 的边画成虚线线索 |
+| 结构体含 `next` | LIST | 顺 `next` 链走；被指针变量指向的结点高亮为 active |
+| 结构体含 `vexs` + `arcs` | GRAPH | `arcs[i][j]==1 && i<j` 去重；`visited[]` 为真 → done |
+| 结构体含 `vertices`（元素含 `firstarc`） | GRAPH | 顺边链读 `adjvex`，按 `i<j` 去重 |
+| 二维数组 / 结构体里的二维数组字段 | GRID | 按行主序铺表，标签 `[i][j]` |
+| 结构体含 `elem[]/data[]` + `length/top` | LIST / VLIST | 只显示前 n 个有效元素 |
+| 都不匹配 | NONE | 不画，并提示 |
+
+启动配置可用 `"view": {"layout":"TREE","root":"T"}` 显式覆盖。
+
+### 10.3 `MemView` 的两种绘制模式
+
+| 模式 | 条件 | 表现 |
+|---|---|---|
+| 完整 | 块 ≤ 40 格 | 每格显示「字段名 / 值 / **该格地址**」，下面跟块地址与 size |
+| 紧凑 | 块 > 40 格 | 画成 15×13 小方块（否则 20×20 邻接矩阵会把画布撑爆）；数值由 LogicView 的 GRID 呈现 |
+
+两种模式都**不折叠事件数据**：`blocks[].cells` 始终逐格展开（技术债 #5 的修法在引擎侧，不在视图侧）。
+
+### 10.4 性能口径
+
+单帧渲染平均 0.4~1.0 ms、最大 1.3 ms（阈值 16 ms），因此**没有**改「全量快照 → 差量」
+（技术债 #1 按 TASK-0002 §四 保留）。

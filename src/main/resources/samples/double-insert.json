@@ -1,0 +1,21 @@
+{
+  "entry": "InsertAfter",
+  "args": {
+    "L": {
+      "init": "dulist",
+      "params": {
+        "elem": [
+          "a",
+          "b",
+          "c"
+        ]
+      }
+    },
+    "i": 2,
+    "e": "x"
+  },
+  "view": {
+    "layout": "LIST",
+    "root": "L"
+  }
+}

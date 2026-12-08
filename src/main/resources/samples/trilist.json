@@ -1,0 +1,23 @@
+{
+  "entry": "FindParent",
+  "args": {
+    "T": {
+      "init": "bitree",
+      "params": {
+        "elem": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "E",
+          "F"
+        ]
+      }
+    },
+    "x": 68
+  },
+  "view": {
+    "layout": "TREE",
+    "root": "T"
+  }
+}

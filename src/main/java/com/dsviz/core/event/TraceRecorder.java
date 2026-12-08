@@ -44,7 +44,7 @@ public final class TraceRecorder implements EventSink {
             keep.add(new Event.BlockView("fold", 0, 0, List.of(),
                     "dim", "fold", "…另有 " + hidden + " 块未显示"));
             folded = new Event(e.seq(), e.line(), e.col(), e.kind(), e.frames(), e.vars(),
-                    keep, e.note(), e.output(), e.stats(), e.repeat());
+                    keep, e.note(), e.output(), e.stats(), e.repeat(), e.logic());
         }
 
         String sig = signature(folded);
@@ -53,7 +53,7 @@ public final class TraceRecorder implements EventSink {
             Event last = events.get(events.size() - 1);
             events.set(events.size() - 1, new Event(last.seq(), last.line(), last.col(), last.kind(),
                     last.frames(), last.vars(), last.blocks(), last.note(), last.output(),
-                    last.stats(), last.repeat() + 1));
+                    last.stats(), last.repeat() + 1, last.logic()));
             deduped++;
             return;
         }

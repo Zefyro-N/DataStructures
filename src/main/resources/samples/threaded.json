@@ -1,0 +1,22 @@
+{
+  "entry": "ThreadDemo",
+  "args": {
+    "T": {
+      "init": "bitree",
+      "params": {
+        "elem": [
+          "A",
+          "B",
+          "C",
+          "D",
+          "E",
+          "F"
+        ]
+      }
+    }
+  },
+  "view": {
+    "layout": "TREE",
+    "root": "T"
+  }
+}

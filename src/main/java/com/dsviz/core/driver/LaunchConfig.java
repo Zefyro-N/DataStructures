@@ -34,11 +34,22 @@ public final class LaunchConfig {
     public final String entry;
     private final Map<String, JsonNode> args;
     private final String raw;
+    /** 逻辑视图布局提示（LIST/VLIST/TREE/GRAPH/GRID），可为 null 表示自动推断。 */
+    public final String viewLayout;
+    /** 逻辑视图的根变量名（如 T、L、G），可为 null。 */
+    public final String viewRoot;
 
     public LaunchConfig(String entry, Map<String, JsonNode> args, String raw) {
+        this(entry, args, raw, null, null);
+    }
+
+    public LaunchConfig(String entry, Map<String, JsonNode> args, String raw,
+                        String viewLayout, String viewRoot) {
         this.entry = entry;
         this.args = args;
         this.raw = raw;
+        this.viewLayout = viewLayout;
+        this.viewRoot = viewRoot;
     }
 
     public static LaunchConfig parse(String json) {
@@ -55,7 +66,17 @@ public final class LaunchConfig {
             if (argsNode.isObject()) {
                 argsNode.fields().forEachRemaining(e -> args.put(e.getKey(), e.getValue()));
             }
-            return new LaunchConfig(entry, args, json);
+            // view 提示：{"layout":"TREE","root":"T"}
+            String layout = null;
+            String rootVar = null;
+            JsonNode view = root.path("view");
+            if (view.isObject()) {
+                layout = view.path("layout").asText(null);
+                rootVar = view.path("root").asText(null);
+            } else if (view.isTextual()) {
+                layout = view.asText();
+            }
+            return new LaunchConfig(entry, args, json, layout, rootVar);
         } catch (IOException e) {
             throw DsvizError.compile(0, 0, "启动配置不是合法 JSON：" + e.getMessage(),
                     "检查逗号、引号与大括号是否配对。");
@@ -88,6 +109,6 @@ public final class LaunchConfig {
 
     /** 空配置：只用于「有 main」的情形。 */
     public static LaunchConfig none() {
-        return new LaunchConfig(null, Map.of(), "{}");
+        return new LaunchConfig(null, Map.of(), "{}", null, null);
     }
 }

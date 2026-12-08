@@ -1,0 +1,22 @@
+{
+  "entry": "ListDelete",
+  "args": {
+    "L": {
+      "init": "linklist",
+      "params": {
+        "elem": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ]
+      }
+    },
+    "i": 2,
+    "e": 0
+  },
+  "view": {
+    "layout": "LIST",
+    "root": "L"
+  }
+}

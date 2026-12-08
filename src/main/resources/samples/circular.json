@@ -1,0 +1,19 @@
+{
+  "entry": "BuildCircle",
+  "args": {
+    "L": {
+      "init": "linklist",
+      "params": {
+        "elem": [
+          "a",
+          "b",
+          "c"
+        ]
+      }
+    }
+  },
+  "view": {
+    "layout": "LIST",
+    "root": "L"
+  }
+}

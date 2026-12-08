@@ -327,11 +327,12 @@ public final class Parser {
             int len = -1;
             if (!check(TokenKind.RBRACKET)) {
                 Ast.Expr lenExpr = parseExpr();
-                if (lenExpr instanceof Ast.IntLit lit) {
-                    len = lit.value;
+                Integer cval = constEval(lenExpr);
+                if (cval != null) {
+                    len = cval;
                 } else {
                     throw DsvizError.compile(lbr.line(), lbr.col(),
-                            "数组长度必须是整数字面量",
+                            "数组长度必须是整型常量表达式",
                             "本工具不支持变长数组（VLA）；教材里的数组长度都是常量。");
                 }
             }
@@ -375,6 +376,38 @@ public final class Parser {
             return new CType.Func(ty, ptypes, variadic);
         }
         return ty;
+    }
+
+    /** 常量表达式求值（数组长度等）：字面量与四则运算；求不出返回 null。 */
+    private static Integer constEval(Ast.Expr e) {
+        if (e instanceof Ast.IntLit l) {
+            return l.value;
+        }
+        if (e instanceof Ast.CharLit l) {
+            return l.value;
+        }
+        if (e instanceof Ast.Unary u && u.op.equals("-")) {
+            Integer v = constEval(u.operand);
+            return v == null ? null : -v;
+        }
+        if (e instanceof Ast.Binary b) {
+            Integer a = constEval(b.left);
+            Integer c = constEval(b.right);
+            if (a == null || c == null) {
+                return null;
+            }
+            return switch (b.op) {
+                case "+" -> a + c;
+                case "-" -> a - c;
+                case "*" -> a * c;
+                case "/" -> c == 0 ? null : a / c;
+                case "%" -> c == 0 ? null : a % c;
+                case "<<" -> a << c;
+                case ">>" -> a >> c;
+                default -> null;
+            };
+        }
+        return null;
     }
 
     private Ast.Param parseParam() {

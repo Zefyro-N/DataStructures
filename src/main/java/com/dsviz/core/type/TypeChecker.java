@@ -354,6 +354,10 @@ public final class TypeChecker {
                     if (l.isNumeric() && r.isNumeric()) {
                         yield (l == CType.DOUBLE || r == CType.DOUBLE) ? CType.DOUBLE : CType.INT;
                     }
+                    // 指针减法：两个指针相减得到元素个数（int），教材里 S.top - S.base 常用
+                    if (b.op.equals("-") && l.isPointer() && r.isPointer()) {
+                        yield CType.INT;
+                    }
                     if (l instanceof CType.Ptr && r.isInteger()) {
                         yield l; // 指针 + 整数
                     }

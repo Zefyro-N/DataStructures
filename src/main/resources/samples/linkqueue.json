@@ -1,0 +1,7 @@
+{
+  "entry": "LinkQueueDemo",
+  "args": {
+    "Q": { "init": "linkqueue", "params": { "elem": ["a", "b", "c"] } }
+  },
+  "view": { "layout": "LIST", "root": "Q" }
+}

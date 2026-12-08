@@ -108,6 +108,16 @@ public final class Interpreter {
     /** 严格模式：越界读也中止（默认关，见 PROJECT.md §5）。 */
     public boolean strictBounds;
 
+    /** 逻辑视图布局提示（来自启动配置的 view 字段，可为 null = 自动推断）。 */
+    private Event.Layout viewHint;
+    private String viewRoot;
+
+    /** 供启动器/驱动器注入视图提示。 */
+    public void configureView(Event.Layout layout, String root) {
+        this.viewHint = layout;
+        this.viewRoot = root;
+    }
+
     public Mem mem() {
         return mem;
     }
@@ -146,7 +156,7 @@ public final class Interpreter {
         if (f == null || !f.isDefinition()) {
             throw DsvizError.compile(0, 0, "找不到函数 '" + name + "' 的定义", "入口函数必须在用户代码里定义。");
         }
-        return callUser(f, args, 0, 0);
+        return callUser(f, args, f.line, f.col);
     }
 
     // ============================ 调用 ============================
@@ -158,8 +168,6 @@ public final class Interpreter {
 
         int saveLine = line;
         int saveCol = col;
-
-        emit(Kind.CALL, f.line, f.col, "进入函数 " + f.name + "(" + argSummary(f, args) + ")", null);
 
         int i = 0;
         for (Ast.Param p : f.params) {
@@ -180,6 +188,9 @@ public final class Interpreter {
             }
             i++;
         }
+
+        // CALL 帧在形参绑定之后发：这一帧要能看到实参、也要能画出逻辑结构（否则首帧永远是空图）
+        emit(Kind.CALL, f.line, f.col, "进入函数 " + f.name + "(" + argSummary(f, args) + ")", null);
 
         Value ret = Value.ofInt(0);
         boolean normal = false;
@@ -950,10 +961,21 @@ public final class Interpreter {
         }
         seq++;
         String out = takeOutput();
+        Event.Logic logic = LogicBuilder.build(mem, visibleVars(), viewHint, viewRoot, this::idOf);
         Event e = new Event(seq, line, col, kind, snapshotFrames(), snapshotVars(),
                 snapshotBlocks(), note, out.isEmpty() ? "" : out,
-                stats == null ? List.of() : stats, 1);
+                stats == null ? List.of() : stats, 1, logic);
         sink.emit(e);
+    }
+
+    /** 全局 + 当前帧局部（同名时局部覆盖全局），供逻辑推导使用。 */
+    private Map<String, LValue> visibleVars() {
+        Map<String, LValue> out = new java.util.LinkedHashMap<>(globals);
+        Frame fr = frames.peek();
+        if (fr != null) {
+            out.putAll(fr.locals);
+        }
+        return out;
     }
 
     private List<Event.FrameInfo> snapshotFrames() {
@@ -1014,59 +1036,77 @@ public final class Interpreter {
         return out;
     }
 
+    /**
+     * 把一块内存展开成单元格（P2 技术债 #5：结构体数组 / 二维数组 / 嵌入结构体<b>必须展开</b>，不得折叠成 …）。
+     *
+     * <p>单元格键用路径式命名：{@code elem[3]}、{@code elem[1][2]}、{@code vertices[4].firstarc}。
+     */
     private List<Event.CellView> cellsOf(Mem.Block b) {
         List<Event.CellView> cells = new ArrayList<>();
-        CType t = b.type;
+        if (b.type instanceof CType.Struct) {
+            // 结构体：字段名就是顶层键（elem[0]、length）
+            expandCells(b.type, b.addr, "", cells, 0);
+        } else if (b.type instanceof CType.Arr) {
+            // 顶层数组：用变量名做前缀（a[0][0]），否则视图无法区分多个数组
+            expandCells(b.type, b.addr, b.tag == null ? "elem" : b.tag, cells, 0);
+        } else {
+            cells.add(cellOf(b.tag == null ? "value" : b.tag, b.addr, b.type, ""));
+        }
+        return cells;
+    }
+
+    /** 单块最多展开多少格（超了才折叠，防止 20×20 以上的矩阵把内存拖垮）。 */
+    private static final int MAX_CELLS_PER_BLOCK = 600;
+
+    private void expandCells(CType t, int addr, String key, List<Event.CellView> out, int depth) {
+        if (out.size() >= MAX_CELLS_PER_BLOCK) {
+            if (out.size() == MAX_CELLS_PER_BLOCK) {
+                out.add(new Event.CellView("…", "还有更多格", null, "dim", "", addr));
+            }
+            return;
+        }
         if (t instanceof CType.Struct s) {
             for (FieldInfo f : s.def.fields.values()) {
-                int addr = b.addr + f.offset;
-                if (f.type instanceof CType.Arr arr && arr.elem.isNumeric()) {
-                    for (int i = 0; i < arr.len; i++) {
-                        cells.add(cellOf(f.name, addr + i * arr.elem.size(), arr.elem, "[" + i + "]"));
-                    }
-                } else if (f.type instanceof CType.Arr || f.type instanceof CType.Struct) {
-                    cells.add(new Event.CellView(f.name, "…", null, "dim", ""));
-                } else {
-                    cells.add(cellOf(f.name, addr, f.type, ""));
-                }
+                expandCells(f.type, addr + f.offset,
+                        key.isEmpty() ? f.name : key + "." + f.name, out, depth + 1);
             }
-            return cells;
+            return;
         }
-        if (t instanceof CType.Arr arr) {
-            for (int i = 0; i < arr.len; i++) {
-                cells.add(cellOf("elem", b.addr + i * arr.elem.size(), arr.elem, "[" + i + "]"));
+        if (t instanceof CType.Arr a) {
+            int es = Math.max(1, a.elem.size());
+            for (int i = 0; i < a.len; i++) {
+                expandCells(a.elem, addr + i * es, key + "[" + i + "]", out, depth + 1);
             }
-            return cells;
+            return;
         }
-        cells.add(cellOf(b.tag == null ? "value" : b.tag, b.addr, t, ""));
-        return cells;
+        out.add(cellOf(key, addr, t, ""));
     }
 
     private Event.CellView cellOf(String k, int addr, CType t, String flag) {
         if (t instanceof CType.Struct || t instanceof CType.Arr) {
-            return new Event.CellView(k, hex(addr), idOf(addr), "normal", flag);
+            return new Event.CellView(k, hex(addr), idOf(addr), "normal", flag, addr);
         }
         if (t == CType.CHAR) {
             int v = mem.readByte(addr);
             return new Event.CellView(k, String.valueOf(v), null, "normal",
-                    flag.isEmpty() ? "'" + (char) v + "'" : flag);
+                    flag.isEmpty() ? "'" + (char) v + "'" : flag, addr);
         }
         if (t == CType.DOUBLE || t == CType.FLOAT) {
-            return new Event.CellView(k, String.valueOf(mem.readDouble(addr)), null, "normal", flag);
+            return new Event.CellView(k, String.valueOf(mem.readDouble(addr)), null, "normal", flag, addr);
         }
         int v = mem.readInt(addr);
         if (t instanceof CType.Ptr || t instanceof CType.Ref) {
             if (v == 0) {
-                return new Event.CellView(k, "NULL", null, "normal", flag);
+                return new Event.CellView(k, "NULL", null, "normal", flag, addr);
             }
-            return new Event.CellView(k, hex(v), idOf(v), "normal", flag);
+            return new Event.CellView(k, hex(v), idOf(v), "normal", flag, addr);
         }
         // 整型数组里存的是字符码时，把字符显示在角标上（ElemType=int 的教学友好处理）
         String extra = flag;
         if (v >= 32 && v < 127) {
             extra = (flag.isEmpty() ? "" : flag + " ") + "'" + (char) v + "'";
         }
-        return new Event.CellView(k, String.valueOf(v), null, "normal", extra);
+        return new Event.CellView(k, String.valueOf(v), null, "normal", extra, addr);
     }
 
     private String idOf(int addr) {

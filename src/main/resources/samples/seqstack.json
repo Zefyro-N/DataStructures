@@ -1,0 +1,20 @@
+{
+  "entry": "StackDemo",
+  "args": {
+    "S": {
+      "init": "seqstack",
+      "params": {
+        "elem": [
+          "a",
+          "b",
+          "c"
+        ],
+        "capacity": 8
+      }
+    }
+  },
+  "view": {
+    "layout": "VLIST",
+    "root": "S"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "entry": "QueueDemo",
+  "args": {
+    "Q": {
+      "init": "cirqueue",
+      "params": {
+        "elem": [
+          "a",
+          "b",
+          "c"
+        ],
+        "capacity": 8
+      }
+    }
+  },
+  "view": {
+    "layout": "LIST",
+    "root": "Q"
+  }
+}
