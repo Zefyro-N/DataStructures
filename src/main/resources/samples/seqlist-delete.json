@@ -1,0 +1,8 @@
+{
+  "entry": "ListDelete",
+  "args": {
+    "L": { "init": "seq", "params": { "elem": ["a", "b", "c", "d", "e", "f"], "length": 6 } },
+    "i": 2,
+    "e": 0
+  }
+}

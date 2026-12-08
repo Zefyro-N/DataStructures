@@ -1,0 +1,24 @@
+FuncDecl ListInsert : int
+  Param L : &LNode *
+  Param i : int
+  Param e : int
+  Block
+    VarDecl p : LNode * = Ident(L)
+    VarDecl j : int = Int(0)
+    While Binary(&& Ident(p) Binary(< Ident(j) Binary(- Ident(i) Int(1))))
+      Block
+        ExprStmt Assign(= Ident(p) Member(->next Ident(p)))
+        ExprStmt Unary(p++ Ident(j))
+    If Binary(|| Unary(! Ident(p)) Binary(> Ident(j) Binary(- Ident(i) Int(1))))
+      Return Int(0)
+    VarDecl s : LNode * = Cast(LNode * Call(Ident(malloc) Sizeof(LNode)))
+    ExprStmt Assign(= Member(->data Ident(s)) Ident(e))
+    ExprStmt Assign(= Member(->next Ident(s)) Member(->next Ident(p)))
+    ExprStmt Assign(= Member(->next Ident(p)) Ident(s))
+    Return Int(1)
+Types:
+  ElemType = int size=4
+  LNode = LNode size=8
+  LinkList = LNode * size=4
+  Status = int size=4
+  struct LNode size=8 align=4 fields=data, next

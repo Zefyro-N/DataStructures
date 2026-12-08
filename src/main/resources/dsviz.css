@@ -1,0 +1,101 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Zefyro-N
+ * SPDX-License-Identifier: MIT
+ */
+
+/* 代码编辑器与手势高亮样式（RichTextFX 用 -fx-fill 着色） */
+
+.code-area {
+    -fx-font-family: "Consolas", "Cascadia Mono", monospace;
+    -fx-font-size: 13px;
+    -fx-background-color: white;
+}
+
+.code-area .text {
+    -fx-fill: #243447;
+}
+
+.code-area .keyword {
+    -fx-fill: #0b4fa8;
+    -fx-font-weight: bold;
+}
+
+.code-area .comment {
+    -fx-fill: #8595ab;
+}
+
+.code-area .string {
+    -fx-fill: #0a7d5a;
+}
+
+.code-area .number {
+    -fx-fill: #a35100;
+}
+
+.code-area .type {
+    -fx-fill: #6b3fa0;
+}
+
+.code-area .current-line {
+    -fx-background-color: #fff6cc;
+}
+
+.code-area .error-line {
+    -fx-background-color: #ffe4e9;
+}
+
+.lineno {
+    -fx-background-color: #fbfcff;
+    -fx-text-fill: #b3c0d1;
+    -fx-font-family: "Consolas", monospace;
+    -fx-font-size: 12px;
+    -fx-padding: 0 8 0 6;
+}
+
+.event-table .table-row-cell:selected {
+    -fx-background-color: #dfeaff;
+}
+
+.event-table .table-cell {
+    -fx-font-family: "Consolas", "Microsoft YaHei", monospace;
+    -fx-font-size: 12px;
+}
+
+.note-bar {
+    -fx-background-color: white;
+    -fx-border-color: #d6dee9 transparent transparent transparent;
+    -fx-padding: 6 12 6 12;
+}
+
+.note-index {
+    -fx-background-color: #2257c7;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+    -fx-padding: 1 7 1 7;
+    -fx-background-radius: 4;
+    -fx-font-size: 11px;
+}
+
+.note-error {
+    -fx-text-fill: #c21f3e;
+}
+
+.status-bar {
+    -fx-background-color: #f6f9fe;
+    -fx-border-color: #d6dee9 transparent transparent transparent;
+    -fx-padding: 5 12 5 12;
+    -fx-font-size: 11.5px;
+}
+
+.preamble-area {
+    -fx-font-family: "Consolas", monospace;
+    -fx-font-size: 12px;
+    -fx-control-inner-background: #f5f7fa;
+    -fx-text-fill: #7b8ba1;
+}
+
+.toolbar {
+    -fx-background-color: #fbfcff;
+    -fx-border-color: transparent transparent #d6dee9 transparent;
+    -fx-padding: 6 10 6 10;
+}

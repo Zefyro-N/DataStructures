@@ -1,0 +1,11 @@
+FuncDecl f : void
+  Param a : int *[3]
+  Param b : int[3] *
+  Param visit : int (*)(int) *
+  Block
+    ExprStmt Assign(= Index(Ident(a) Int(0)) Int(0))
+    ExprStmt Assign(= Index(Ident(b) Int(0)) Index(Ident(a) Int(1)))
+    Return Call(Ident(visit) Int(1))
+Types:
+  ElemType = int size=4
+  Status = int size=4

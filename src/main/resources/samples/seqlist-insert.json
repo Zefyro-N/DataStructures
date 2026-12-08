@@ -1,0 +1,8 @@
+{
+  "entry": "ListInsert",
+  "args": {
+    "L": { "init": "seq", "params": { "elem": ["a", "b", "c", "d", "e"], "length": 5 } },
+    "i": 3,
+    "e": "x"
+  }
+}

@@ -1,0 +1,29 @@
+FuncDecl g : int
+  Param n : int
+  Block
+    VarDecl s : int = Int(0)
+    VarDecl i : int
+    For
+      init: ExprStmt Assign(= Ident(i) Int(0))
+      cond: Binary(< Ident(i) Ident(n))
+      step: Unary(p++ Ident(i))
+      Block
+        If Binary(== Binary(% Ident(i) Int(2)) Int(0))
+          ExprStmt Assign(= Ident(s) Binary(+ Ident(s) Ident(i)))
+        Else
+          ExprStmt Assign(= Ident(s) Binary(- Ident(s) Ident(i)))
+    While Binary(> Ident(s) Int(100))
+      ExprStmt Assign(= Ident(s) Binary(/ Ident(s) Int(2)))
+    DoWhile Binary(< Ident(s) Int(0))
+      Block
+        ExprStmt Unary(p++ Ident(s))
+    Switch Ident(n)
+      Case Int(1)
+        ExprStmt Assign(= Ident(s) Int(10))
+        Break
+      Case default
+        ExprStmt Assign(= Ident(s) Binary(+ Ident(s) Int(1)))
+    Return Ternary(Binary(> Ident(n) Int(0)) Binary(<< Ident(s) Int(1)) Binary(& Ident(s) Int(3)))
+Types:
+  ElemType = int size=4
+  Status = int size=4

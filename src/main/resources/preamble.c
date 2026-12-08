@@ -1,0 +1,9 @@
+/* ===== 教材预置头（自动注入，界面可见可关） ===== */
+typedef int Status;
+typedef int ElemType;
+#define OK 1
+#define ERROR 0
+#define OVERFLOW -2
+#define MAXSIZE 20
+#define TRUE 1
+#define FALSE 0

@@ -1,0 +1,226 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Zefyro-N
+ * SPDX-License-Identifier: MIT
+ */
+package com.dsviz.core.runtime;
+
+import com.dsviz.core.type.CType;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * 模拟内存：按<b>真实字节地址</b>存放所有对象（全局变量 / 栈上局部变量 / 堆对象）。
+ *
+ * <p>三个地址区（PROJECT.md §5，答辩要能讲清）：
+ * <ul>
+ *   <li>全局数据区 {@code 0x0100} 向上（容量上限到 {@code 0x0F00}）</li>
+ *   <li>堆 {@code 0x0F80} 向上（{@link Allocator} 分配）</li>
+ *   <li>栈 {@code 0x7FFD00} 向下</li>
+ * </ul>
+ * 这些都是<b>本工具自建的地址</b>，不来自 JVM —— 只有这样才能让「一个结点 12 字节」看得懂。
+ */
+public final class Mem {
+
+    public static final int GLOBAL_BASE = 0x0100;
+    public static final int GLOBAL_LIMIT = 0x0F00;
+    public static final int HEAP_BASE = 0x0F80;
+    public static final int STACK_BASE = 0x7FFD00;
+    public static final int STACK_LIMIT = 0x7FFD00 - 0x10000;
+
+    /** 一块内存。{@code data} 是真实字节。 */
+    public static final class Block {
+        public final int addr;
+        public int size;
+        public final byte[] data;
+        public final CType type;
+        public final String tag;
+        public boolean alive = true;
+
+        Block(int addr, int size, CType type, String tag) {
+            this.addr = addr;
+            this.size = size;
+            this.data = new byte[size];
+            this.type = type;
+            this.tag = tag;
+        }
+
+        public int end() {
+            return addr + size;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("Block@0x%04X[%d]%s", addr, size, tag == null ? "" : " " + tag);
+        }
+    }
+
+    private final TreeMap<Integer, Block> blocks = new TreeMap<>();
+    private int globalNext = GLOBAL_BASE;
+    private int stackNext = STACK_BASE;
+
+    public Block create(int addr, int size, CType type, String tag) {
+        int s = Math.max(1, size);
+        Block b = new Block(addr, s, type, tag);
+        blocks.put(addr, b);
+        return b;
+    }
+
+    /** 在全局数据区顺序分配。 */
+    public Block allocGlobal(int size, CType type, String tag) {
+        int addr = globalNext;
+        if (addr + size > GLOBAL_LIMIT) {
+            throw new IllegalStateException("全局数据区已满（超过 0x0F00），请减少全局数组规模");
+        }
+        globalNext = CType.alignUp(addr + size, 4);
+        return create(addr, size, type, tag);
+    }
+
+    /** 在栈区向下分配。 */
+    public Block allocStack(int size, CType type, String tag) {
+        int addr = CType.alignUp(stackNext - size, 4);
+        if (addr < STACK_LIMIT) {
+            throw new IllegalStateException("栈区已满（递归太深或局部变量过大）");
+        }
+        stackNext = addr;
+        return create(addr, size, type, tag);
+    }
+
+    public void restoreStack(int mark) {
+        stackNext = mark;
+        // 栈向下生长：属于被调帧的块地址 < mark；归属调用者的块地址 >= mark，必须保留。
+        List<Integer> drop = new ArrayList<>();
+        for (Map.Entry<Integer, Block> e : blocks.entrySet()) {
+            int addr = e.getKey();
+            if (addr < mark && addr >= STACK_LIMIT && addr < STACK_BASE) {
+                drop.add(addr);
+            }
+        }
+        for (Integer k : drop) {
+            blocks.remove(k);
+        }
+    }
+
+    public int stackMark() {
+        return stackNext;
+    }
+
+    /** 找到包含该地址的块（不检查偏移是否在语义范围内）。 */
+    public Block find(int addr) {
+        Map.Entry<Integer, Block> e = blocks.floorEntry(addr);
+        if (e == null) {
+            return null;
+        }
+        Block b = e.getValue();
+        return addr < b.end() ? b : null;
+    }
+
+    public int indexIn(Block b, int addr) {
+        return addr - b.addr;
+    }
+
+    public Collection<Block> blocks() {
+        return blocks.values();
+    }
+
+    public void free(int addr) {
+        Block b = blocks.get(addr);
+        if (b != null) {
+            b.alive = false;
+            blocks.remove(addr);
+        }
+    }
+
+    // ---------------- 读写 ----------------
+
+    private Block need(int addr, int width) {
+        Block b = find(addr);
+        if (b == null || addr + width > b.end()) {
+            return null;
+        }
+        return b;
+    }
+
+    public int readInt(int addr) {
+        Block b = need(addr, 4);
+        if (b == null) {
+            return 0;
+        }
+        int i = addr - b.addr;
+        return (b.data[i] & 0xFF)
+                | ((b.data[i + 1] & 0xFF) << 8)
+                | ((b.data[i + 2] & 0xFF) << 16)
+                | ((b.data[i + 3] & 0xFF) << 24);
+    }
+
+    public void writeInt(int addr, int v) {
+        Block b = need(addr, 4);
+        if (b == null) {
+            return;
+        }
+        int i = addr - b.addr;
+        b.data[i] = (byte) v;
+        b.data[i + 1] = (byte) (v >>> 8);
+        b.data[i + 2] = (byte) (v >>> 16);
+        b.data[i + 3] = (byte) (v >>> 24);
+    }
+
+    public byte readByte(int addr) {
+        Block b = need(addr, 1);
+        return b == null ? 0 : b.data[addr - b.addr];
+    }
+
+    public void writeByte(int addr, byte v) {
+        Block b = need(addr, 1);
+        if (b != null) {
+            b.data[addr - b.addr] = v;
+        }
+    }
+
+    public double readDouble(int addr) {
+        Block b = need(addr, 8);
+        if (b == null) {
+            return 0;
+        }
+        int i = addr - b.addr;
+        long bits = 0;
+        for (int k = 7; k >= 0; k--) {
+            bits = (bits << 8) | (b.data[i + k] & 0xFFL);
+        }
+        return Double.longBitsToDouble(bits);
+    }
+
+    public void writeDouble(int addr, double v) {
+        Block b = need(addr, 8);
+        if (b == null) {
+            return;
+        }
+        long bits = Double.doubleToRawLongBits(v);
+        int i = addr - b.addr;
+        for (int k = 0; k < 8; k++) {
+            b.data[i + k] = (byte) (bits >>> (8 * k));
+        }
+    }
+
+    /** 结构体/数组按字节拷贝（C 的聚合赋值语义）。 */
+    public void writeBytes(int addr, byte[] src, int len) {
+        Block b = need(addr, len);
+        if (b == null) {
+            return;
+        }
+        System.arraycopy(src, 0, b.data, addr - b.addr, Math.min(len, b.size - (addr - b.addr)));
+    }
+
+    public byte[] readBytes(int addr, int len) {
+        Block b = need(addr, len);
+        if (b == null) {
+            return new byte[len];
+        }
+        byte[] out = new byte[len];
+        System.arraycopy(b.data, addr - b.addr, out, 0, len);
+        return out;
+    }
+}

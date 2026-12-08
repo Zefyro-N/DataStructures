@@ -1,0 +1,19 @@
+FuncDecl ListInsert : int
+  Param L : &SqList
+  Param i : int
+  Param e : int
+  Block
+    If Binary(|| Binary(< Ident(i) Int(1)) Binary(> Ident(i) Binary(+ Member(.length Ident(L)) Int(1))))
+      Return Int(0)
+    For
+      init: VarDecl j : int = Binary(- Member(.length Ident(L)) Int(1))
+      cond: Binary(>= Ident(j) Binary(- Ident(i) Int(1)))
+      step: Unary(p-- Ident(j))
+      ExprStmt Assign(= Index(Member(.elem Ident(L)) Binary(+ Ident(j) Int(1))) Index(Member(.elem Ident(L)) Ident(j)))
+    ExprStmt Assign(= Index(Member(.elem Ident(L)) Binary(- Ident(i) Int(1))) Ident(e))
+    ExprStmt Unary(p++ Member(.length Ident(L)))
+    Return Int(1)
+Types:
+  ElemType = int size=4
+  SqList = SqList size=84
+  Status = int size=4

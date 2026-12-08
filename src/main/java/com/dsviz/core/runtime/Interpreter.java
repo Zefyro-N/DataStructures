@@ -1,0 +1,1154 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Zefyro-N
+ * SPDX-License-Identifier: MIT
+ */
+package com.dsviz.core.runtime;
+
+import com.dsviz.core.check.Budget;
+import com.dsviz.core.check.DsvizError;
+import com.dsviz.core.event.Event;
+import com.dsviz.core.event.EventSink;
+import com.dsviz.core.event.Kind;
+import com.dsviz.core.parser.ast.Ast;
+import com.dsviz.core.type.CType;
+import com.dsviz.core.type.FieldInfo;
+import com.dsviz.core.type.TypeChecker;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 树遍历解释器：执行 AST 并发射事件流。
+ *
+ * <p>事件发射时机（本项目约定，写进 PROJECT.md）：
+ * <ul>
+ *   <li><b>简单语句</b>（赋值 / 表达式 / 声明 / return）：执行<b>之后</b>发 STMT —— 帧里看到的是"这一步做完后的状态"；
+ *   <li><b>控制语句</b>（if / while / for / switch / do）：在<b>判断之前</b>发 STMT —— 帧里看到的是"接下来要判断什么"，
+ *       for/while 每轮各发一次；
+ *   <li>块语句本身不发帧（否则每一层 {} 都会多一帧噪声）。
+ * </ul>
+ */
+public final class Interpreter {
+
+    /** 调用的实参：值参数用 {@code value}，引用参数用 {@code lv}。 */
+    public record Arg(Value value, LValue lv) {
+        public static Arg of(Value v) {
+            return new Arg(v, null);
+        }
+
+        public static Arg ref(LValue lv) {
+            return new Arg(null, lv);
+        }
+    }
+
+    private static final class Frame {
+        final String func;
+        final int callLine;
+        final int callCol;
+        final Map<String, LValue> locals = new LinkedHashMap<>();
+        final int stackMark;
+
+        Frame(String func, int callLine, int callCol, int stackMark) {
+            this.func = func;
+            this.callLine = callLine;
+            this.callCol = callCol;
+            this.stackMark = stackMark;
+        }
+    }
+
+    private static final class ReturnSignal extends RuntimeException {
+        final Value value;
+
+        ReturnSignal(Value value) {
+            super(null, null, false, false);
+            this.value = value;
+        }
+    }
+
+    private static final class BreakSignal extends RuntimeException {
+        BreakSignal() {
+            super(null, null, false, false);
+        }
+    }
+
+    private static final class ContinueSignal extends RuntimeException {
+        ContinueSignal() {
+            super(null, null, false, false);
+        }
+    }
+
+    private final Mem mem = new Mem();
+    private final Allocator allocator = new Allocator();
+    private final Budget budget;
+    private final EventSink sink;
+    private final String preambleText;
+
+    private final Map<String, Ast.FuncDecl> funcs = new LinkedHashMap<>();
+    private final Map<String, LValue> globals = new LinkedHashMap<>();
+    private final Deque<Frame> frames = new ArrayDeque<>();
+
+    private final StringBuilder output = new StringBuilder();
+    private final Map<Integer, String> blockIds = new LinkedHashMap<>();
+
+    private int seq;
+    private int line;
+    private int col;
+    private boolean suppress;
+
+    public Interpreter(Budget budget, EventSink sink, String preambleText) {
+        this.budget = budget;
+        this.sink = sink;
+        this.preambleText = preambleText == null ? "" : preambleText;
+    }
+
+    /** 严格模式：越界读也中止（默认关，见 PROJECT.md §5）。 */
+    public boolean strictBounds;
+
+    public Mem mem() {
+        return mem;
+    }
+
+    // ============================ 初始化 ============================
+
+    public void init(TypeChecker.Checked checked) {
+        funcs.clear();
+        funcs.putAll(checked.funcs());
+        for (Ast.VarDecl v : checked.globals()) {
+            Mem.Block b = mem.allocGlobal(Math.max(1, v.type.size()), v.type, v.name);
+            LValue lv = new LValue.Cell(mem, b.addr, v.type);
+            globals.put(v.name, lv);
+            if (v.init != null) {
+                suppress = true;
+                lv.set(coerce(eval(v.init), v.type));
+                suppress = false;
+            }
+        }
+    }
+
+    public boolean hasFunction(String name) {
+        Ast.FuncDecl f = funcs.get(name);
+        return f != null && f.isDefinition();
+    }
+
+    /** 供启动器使用：在堆上分配一个真实对象并返回它的左值。 */
+    public LValue allocateHeapObject(CType type, String tag) {
+        int addr = allocator.malloc(mem, budget, Math.max(1, type.size()), type, tag, 0, 0);
+        return new LValue.Cell(mem, addr, type);
+    }
+
+    /** 入口调用（main 或启动配置）。 */
+    public Value invoke(String name, List<Arg> args) {
+        Ast.FuncDecl f = funcs.get(name);
+        if (f == null || !f.isDefinition()) {
+            throw DsvizError.compile(0, 0, "找不到函数 '" + name + "' 的定义", "入口函数必须在用户代码里定义。");
+        }
+        return callUser(f, args, 0, 0);
+    }
+
+    // ============================ 调用 ============================
+
+    private Value callUser(Ast.FuncDecl f, List<Arg> args, int callLine, int callCol) {
+        budget.checkDepth(frames.size() + 1, callLine, callCol);
+        Frame fr = new Frame(f.name, callLine, callCol, mem.stackMark());
+        frames.push(fr);
+
+        int saveLine = line;
+        int saveCol = col;
+
+        emit(Kind.CALL, f.line, f.col, "进入函数 " + f.name + "(" + argSummary(f, args) + ")", null);
+
+        int i = 0;
+        for (Ast.Param p : f.params) {
+            if (p.isRef) {
+                Arg a = i < args.size() ? args.get(i) : null;
+                if (a == null || a.lv() == null) {
+                    throw DsvizError.runtime(callLine, callCol,
+                            "引用参数 '" + p.name + "' 需要一个变量实参",
+                            "SqList &L 这样的形参，调用时必须传一个已存在的结构体变量（左值），不能传表达式。");
+                }
+                fr.locals.put(p.name, new LValue.Alias(a.lv()));
+            } else {
+                Mem.Block b = mem.allocStack(Math.max(1, p.type.size()), p.type, p.name);
+                LValue.Cell lv = new LValue.Cell(mem, b.addr, p.type);
+                Value v = i < args.size() ? args.get(i).value() : Value.zero(p.type);
+                lv.set(coerce(v, p.type));
+                fr.locals.put(p.name, lv);
+            }
+            i++;
+        }
+
+        Value ret = Value.ofInt(0);
+        boolean normal = false;
+        try {
+            exec(f.body);
+            normal = true;
+        } catch (ReturnSignal rs) {
+            ret = rs.value == null ? Value.ofInt(0) : rs.value;
+            normal = true;
+        }
+        if (normal) {
+            // RETURN 在弹栈之前发：这一帧要能看到“即将返回时的局部变量”。
+            line = f.line;
+            col = f.col;
+            emit(Kind.RETURN, f.line, f.col, "从 " + f.name + " 返回 " + ret, null);
+        }
+        mem.restoreStack(fr.stackMark);
+        frames.pop();
+        line = saveLine;
+        col = saveCol;
+        return coerce(ret, f.ret);
+    }
+
+    private String argSummary(Ast.FuncDecl f, List<Arg> args) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < f.params.size() && i < args.size(); i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            Ast.Param p = f.params.get(i);
+            Arg a = args.get(i);
+            sb.append(p.name).append('=');
+            if (a.lv() != null) {
+                sb.append(a.lv().get());
+            } else if (a.value() != null) {
+                sb.append(a.value());
+            } else {
+                sb.append('?');
+            }
+        }
+        return sb.toString();
+    }
+
+    // ============================ 语句 ============================
+
+    private void exec(Ast.Stmt s) {
+        if (s == null) {
+            return;
+        }
+        budget.tick(s.line, s.col);
+        line = s.line;
+        col = s.col;
+
+        if (s instanceof Ast.BlockStmt b) {
+            for (Ast.Stmt x : b.stmts) {
+                exec(x);
+            }
+            return;
+        }
+        if (s instanceof Ast.DeclStmt ds) {
+            for (Ast.Decl d : ds.decls) {
+                declareLocal((Ast.VarDecl) d);
+            }
+            emit(Kind.STMT, s.line, s.col, ds.decls.size() == 1
+                    ? describe(ds.decls.get(0))
+                    : "声明 " + ds.decls.size() + " 个变量", null);
+            return;
+        }
+        if (s instanceof Ast.ExprStmt es) {
+            if (es.expr != null) {
+                eval(es.expr);
+            }
+            emit(Kind.STMT, s.line, s.col, es.expr == null ? "空语句 ;" : "执行 " + src(es.expr), null);
+            return;
+        }
+        if (s instanceof Ast.IfStmt is) {
+            Value c = eval(is.cond);
+            emit(Kind.STMT, s.line, s.col, "if (" + src(is.cond) + ") → " + (c.truthy() ? "成立" : "不成立"), null);
+            if (c.truthy()) {
+                exec(is.then);
+            } else {
+                exec(is.otherwise);
+            }
+            return;
+        }
+        if (s instanceof Ast.WhileStmt ws) {
+            while (true) {
+                Value c = eval(ws.cond);
+                emit(Kind.STMT, s.line, s.col, "while (" + src(ws.cond) + ") → " + (c.truthy() ? "成立，进入循环体" : "不成立，结束循环"), null);
+                if (!c.truthy()) {
+                    break;
+                }
+                try {
+                    exec(ws.body);
+                } catch (BreakSignal b) {
+                    break;
+                } catch (ContinueSignal c2) {
+                    continue;
+                }
+            }
+            return;
+        }
+        if (s instanceof Ast.DoWhileStmt dw) {
+            while (true) {
+                try {
+                    exec(dw.body);
+                } catch (BreakSignal b) {
+                    break;
+                } catch (ContinueSignal c) {
+                    // 继续判断条件
+                }
+                Value c = eval(dw.cond);
+                emit(Kind.STMT, s.line, s.col, "do-while 条件 (" + src(dw.cond) + ") → " + (c.truthy() ? "成立" : "不成立"), null);
+                if (!c.truthy()) {
+                    break;
+                }
+            }
+            return;
+        }
+        if (s instanceof Ast.ForStmt fs) {
+            if (fs.init != null) {
+                exec(fs.init);
+            }
+            while (true) {
+                boolean run = true;
+                if (fs.cond != null) {
+                    Value c = eval(fs.cond);
+                    run = c.truthy();
+                    emit(Kind.STMT, s.line, s.col, "for 条件 (" + src(fs.cond) + ") → " + (run ? "成立" : "不成立，结束循环"), null);
+                } else {
+                    emit(Kind.STMT, s.line, s.col, "for (;;) 无条件循环", null);
+                }
+                if (!run) {
+                    break;
+                }
+                try {
+                    exec(fs.body);
+                } catch (BreakSignal b) {
+                    break;
+                } catch (ContinueSignal c) {
+                    // 继续执行步长
+                }
+                if (fs.step != null) {
+                    eval(fs.step);
+                }
+            }
+            return;
+        }
+        if (s instanceof Ast.SwitchStmt sw) {
+            Value subject = eval(sw.subject);
+            emit(Kind.STMT, s.line, s.col, "switch (" + src(sw.subject) + ") = " + subject, null);
+            int start = -1;
+            int deflt = -1;
+            for (int i = 0; i < sw.labels.size(); i++) {
+                Ast.CaseLabel cl = sw.labels.get(i);
+                if (cl.value == null) {
+                    deflt = i;
+                } else if (start < 0) {
+                    Value cv = eval(cl.value);
+                    if (cv.asInt() == subject.asInt()) {
+                        start = i;
+                    }
+                }
+            }
+            if (start < 0) {
+                start = deflt;
+            }
+            if (start < 0) {
+                return;
+            }
+            try {
+                for (int i = start; i < sw.labels.size(); i++) {
+                    for (Ast.Stmt x : sw.labels.get(i).stmts) {
+                        exec(x);
+                    }
+                }
+            } catch (BreakSignal b) {
+                // switch 结束
+            }
+            return;
+        }
+        if (s instanceof Ast.BreakStmt) {
+            emit(Kind.STMT, s.line, s.col, "break", null);
+            throw new BreakSignal();
+        }
+        if (s instanceof Ast.ContinueStmt) {
+            emit(Kind.STMT, s.line, s.col, "continue", null);
+            throw new ContinueSignal();
+        }
+        if (s instanceof Ast.ReturnStmt rs) {
+            Value v = rs.value == null ? null : eval(rs.value);
+            emit(Kind.STMT, s.line, s.col, rs.value == null ? "return" : "return " + v, null);
+            throw new ReturnSignal(v);
+        }
+    }
+
+    private void declareLocal(Ast.VarDecl v) {
+        Frame fr = frames.peek();
+        if (fr == null) {
+            throw DsvizError.runtime(v.line, v.col, "局部变量 '" + v.name + "' 出现在函数之外", null);
+        }
+        Mem.Block b = mem.allocStack(Math.max(1, v.type.size()), v.type, v.name);
+        LValue.Cell lv = new LValue.Cell(mem, b.addr, v.type);
+        if (v.init != null) {
+            lv.set(coerce(eval(v.init), v.type));
+        }
+        fr.locals.put(v.name, lv);
+    }
+
+    private String describe(Ast.Decl d) {
+        if (d instanceof Ast.VarDecl v) {
+            return "声明 " + v.type.display() + " " + v.name
+                    + (v.init == null ? "" : " = " + src(v.init));
+        }
+        return "声明";
+    }
+
+    // ============================ 表达式 ============================
+
+    private Value eval(Ast.Expr e) {
+        if (e instanceof Ast.IntLit l) {
+            return Value.ofInt(l.value);
+        }
+        if (e instanceof Ast.CharLit l) {
+            return Value.ofChar(l.value);
+        }
+        if (e instanceof Ast.DoubleLit l) {
+            return Value.ofDouble(l.value);
+        }
+        if (e instanceof Ast.StrLit l) {
+            return Value.ofPtr(CType.CHAR, internString(l.value));
+        }
+        if (e instanceof Ast.Ident id) {
+            LValue lv = lookup(id.name);
+            if (lv != null) {
+                return lv.get();
+            }
+            Ast.FuncDecl f = funcs.get(id.name);
+            if (f != null) {
+                CType ft = new CType.Func(f.ret, paramTypes(f), f.variadic);
+                return Value.ofFunc(ft, id.name);
+            }
+            throw DsvizError.compile(id.line, id.col, "运行期找不到标识符 '" + id.name + "'", null);
+        }
+        if (e instanceof Ast.Assign a) {
+            LValue lv = lvalue(a.target);
+            Value rhs = eval(a.value);
+            if (a.op.equals("=")) {
+                lv.set(coerce(rhs, lv.type()));
+                return lv.get();
+            }
+            String bin = a.op.substring(0, 1);
+            Value cur = lv.get();
+            Value nv = binary(bin, cur, rhs, a.line, a.col);
+            lv.set(coerce(nv, lv.type()));
+            return lv.get();
+        }
+        if (e instanceof Ast.Binary b) {
+            // 短路求值（C 语义，必须保持 —— 教材里常用于 while (p && p->next)）
+            if (b.op.equals("&&")) {
+                Value l = eval(b.left);
+                return Value.ofInt(l.truthy() && eval(b.right).truthy() ? 1 : 0);
+            }
+            if (b.op.equals("||")) {
+                Value l = eval(b.left);
+                return Value.ofInt(l.truthy() || eval(b.right).truthy() ? 1 : 0);
+            }
+            Value l = eval(b.left);
+            Value r = eval(b.right);
+            return binary(b.op, l, r, b.line, b.col);
+        }
+        if (e instanceof Ast.Unary u) {
+            switch (u.op) {
+                case "!" -> {
+                    return Value.ofInt(eval(u.operand).truthy() ? 0 : 1);
+                }
+                case "-" -> {
+                    Value v = eval(u.operand);
+                    return v.type == CType.DOUBLE ? Value.ofDouble(-v.asDouble()) : Value.ofInt(-v.asInt());
+                }
+                case "+" -> {
+                    return eval(u.operand);
+                }
+                case "~" -> {
+                    return Value.ofInt(~eval(u.operand).asInt());
+                }
+                case "&" -> {
+                    LValue lv = lvalue(u.operand);
+                    return Value.ofPtr(lv.type(), lv.addr());
+                }
+                case "*" -> {
+                    Value p = eval(u.operand);
+                    return deref(p, u.line, u.col, null).get();
+                }
+                case "++", "--", "p++", "p--" -> {
+                    boolean prefix = u.op.equals("++") || u.op.equals("--");
+                    boolean inc = u.op.endsWith("++");
+                    LValue lv = lvalue(u.operand);
+                    Value old = lv.get();
+                    Value nv = step(old, inc, u.line, u.col);
+                    lv.set(coerce(nv, lv.type()));
+                    return prefix ? lv.get() : old;
+                }
+                default -> throw DsvizError.compile(u.line, u.col, "不支持的一元运算 " + u.op, null);
+            }
+        }
+        if (e instanceof Ast.Call c) {
+            return callExpr(c);
+        }
+        if (e instanceof Ast.Member m) {
+            return memberLV(m).get();
+        }
+        if (e instanceof Ast.Index ix) {
+            return indexedLV(ix, false).get();
+        }
+        if (e instanceof Ast.Cast c) {
+            Value v = eval(c.value);
+            return coerce(v, c.target);
+        }
+        if (e instanceof Ast.Sizeof sz) {
+            CType t = sz.target != null ? sz.target : sz.value.type;
+            if (t == null) {
+                throw DsvizError.compile(sz.line, sz.col, "sizeof 无法确定类型", null);
+            }
+            return Value.ofInt(t.size());
+        }
+        if (e instanceof Ast.Ternary t) {
+            return eval(t.cond).truthy() ? eval(t.then) : eval(t.otherwise);
+        }
+        throw DsvizError.compile(e.line, e.col, "解释器不支持该表达式", null);
+    }
+
+    private List<CType> paramTypes(Ast.FuncDecl f) {
+        List<CType> out = new ArrayList<>();
+        for (Ast.Param p : f.params) {
+            out.add(p.type);
+        }
+        return out;
+    }
+
+    private Value step(Value old, boolean inc, int line, int col) {
+        if (old.type instanceof CType.Ptr p) {
+            int elemSize = Math.max(1, p.base.size());
+            return Value.ofPtr(p.base, old.asInt() + (inc ? elemSize : -elemSize));
+        }
+        if (old.type == CType.DOUBLE) {
+            return Value.ofDouble(old.asDouble() + (inc ? 1 : -1));
+        }
+        return Value.ofInt(old.asInt() + (inc ? 1 : -1));
+    }
+
+    private Value binary(String op, Value l, Value r, int line, int col) {
+        boolean dbl = l.type == CType.DOUBLE || r.type == CType.DOUBLE;
+        if (l.type instanceof CType.Ptr && r.isNullPtr() || r.type instanceof CType.Ptr && l.isNullPtr()) {
+            // 指针与 NULL 比较
+        }
+        if (l.type instanceof CType.Ptr p && r.type.isNumeric() && !dbl
+                && (op.equals("+") || op.equals("-"))) {
+            int elemSize = Math.max(1, p.base.size());
+            int delta = r.asInt() * elemSize;
+            return Value.ofPtr(p.base, l.asInt() + (op.equals("+") ? delta : -delta));
+        }
+        switch (op) {
+            case "+" -> {
+                return dbl ? Value.ofDouble(l.asDouble() + r.asDouble())
+                        : Value.ofInt(l.asInt() + r.asInt());
+            }
+            case "-" -> {
+                if (l.type instanceof CType.Ptr lp && r.type instanceof CType.Ptr) {
+                    int elemSize = Math.max(1, lp.base.size());
+                    return Value.ofInt((l.asInt() - r.asInt()) / elemSize);
+                }
+                return dbl ? Value.ofDouble(l.asDouble() - r.asDouble())
+                        : Value.ofInt(l.asInt() - r.asInt());
+            }
+            case "*" -> {
+                return dbl ? Value.ofDouble(l.asDouble() * r.asDouble())
+                        : Value.ofInt(l.asInt() * r.asInt());
+            }
+            case "/" -> {
+                if (dbl) {
+                    if (r.asDouble() == 0) {
+                        throw DsvizError.runtime(line, col, "除零：除数是 0", "检查除数是否可能为 0。");
+                    }
+                    return Value.ofDouble(l.asDouble() / r.asDouble());
+                }
+                if (r.asInt() == 0) {
+                    throw DsvizError.runtime(line, col, "除零：除数是 0", "整数除法中除数不能为 0。");
+                }
+                return Value.ofInt(l.asInt() / r.asInt());
+            }
+            case "%" -> {
+                if (r.asInt() == 0) {
+                    throw DsvizError.runtime(line, col, "取模的除数是 0", null);
+                }
+                return Value.ofInt(l.asInt() % r.asInt());
+            }
+            case "<" -> {
+                return Value.ofInt(cmp(l, r) < 0 ? 1 : 0);
+            }
+            case ">" -> {
+                return Value.ofInt(cmp(l, r) > 0 ? 1 : 0);
+            }
+            case "<=" -> {
+                return Value.ofInt(cmp(l, r) <= 0 ? 1 : 0);
+            }
+            case ">=" -> {
+                return Value.ofInt(cmp(l, r) >= 0 ? 1 : 0);
+            }
+            case "==" -> {
+                return Value.ofInt(l.bits == r.bits ? 1 : 0);
+            }
+            case "!=" -> {
+                return Value.ofInt(l.bits != r.bits ? 1 : 0);
+            }
+            case "&" -> {
+                return Value.ofInt(l.asInt() & r.asInt());
+            }
+            case "|" -> {
+                return Value.ofInt(l.asInt() | r.asInt());
+            }
+            case "^" -> {
+                return Value.ofInt(l.asInt() ^ r.asInt());
+            }
+            case "<<" -> {
+                return Value.ofInt(l.asInt() << r.asInt());
+            }
+            case ">>" -> {
+                return Value.ofInt(l.asInt() >> r.asInt());
+            }
+            default -> throw DsvizError.compile(line, col, "不支持的运算符 " + op, null);
+        }
+    }
+
+    private int cmp(Value l, Value r) {
+        if (l.type == CType.DOUBLE || r.type == CType.DOUBLE) {
+            return Double.compare(l.asDouble(), r.asDouble());
+        }
+        if (l.type == CType.CHAR || r.type == CType.CHAR) {
+            return Integer.compare(l.asInt(), r.asInt());
+        }
+        return Integer.compare(l.asInt(), r.asInt());
+    }
+
+    // ============================ 调用与内建 ============================
+
+    private Value callExpr(Ast.Call c) {
+        if (c.callee instanceof Ast.Ident id && !looksLikeUserFunction(id.name)) {
+            if (Builtins.isName(id.name)) {
+                return Builtins.call(this, id.name, c);
+            }
+        }
+        Value callee = eval(c.callee);
+        String fname = callee.funcRef;
+        if (fname == null && c.callee instanceof Ast.Ident id2) {
+            fname = id2.name;
+        }
+        if (fname == null) {
+            throw DsvizError.runtime(c.line, c.col, "调用的对象不是函数", null);
+        }
+        Ast.FuncDecl f = funcs.get(fname);
+        if (f == null) {
+            throw DsvizError.compile(c.line, c.col, "找不到函数 '" + fname + "'", null);
+        }
+        List<Arg> args = new ArrayList<>();
+        for (int i = 0; i < c.args.size(); i++) {
+            Ast.Param p = i < f.params.size() ? f.params.get(i) : null;
+            if (p != null && p.isRef) {
+                args.add(Arg.ref(lvalue(c.args.get(i))));
+            } else {
+                args.add(Arg.of(eval(c.args.get(i))));
+            }
+        }
+        return callUser(f, args, c.line, c.col);
+    }
+
+    private boolean looksLikeUserFunction(String name) {
+        Ast.FuncDecl f = funcs.get(name);
+        return f != null && f.isDefinition();
+    }
+
+    // 供 Builtins 使用
+    void appendOutput(String s) {
+        output.append(s);
+    }
+
+    String takeOutput() {
+        String s = output.toString();
+        output.setLength(0);
+        return s;
+    }
+
+    Value doPrintf(Ast.Call c) {
+        if (c.args.isEmpty()) {
+            throw DsvizError.compile(c.line, c.col, "printf 缺少格式串", null);
+        }
+        Ast.Expr fmtExpr = c.args.get(0);
+        if (!(fmtExpr instanceof Ast.StrLit lit)) {
+            throw DsvizError.compile(fmtExpr.line, fmtExpr.col,
+                    "printf 的第一个参数必须是字符串字面量",
+                    "本工具不做运行期格式串拼接；请直接写 \"%d\\n\" 这样的字面量。");
+        }
+        String fmt = lit.value;
+        StringBuilder sb = new StringBuilder();
+        int argi = 1;
+        int i = 0;
+        while (i < fmt.length()) {
+            char ch = fmt.charAt(i);
+            if (ch != '%') {
+                sb.append(ch);
+                i++;
+                continue;
+            }
+            char spec = i + 1 < fmt.length() ? fmt.charAt(i + 1) : '%';
+            i += 2;
+            switch (spec) {
+                case '%' -> sb.append('%');
+                case 'd', 'i' -> {
+                    requireArg(c, argi, fmtExpr);
+                    sb.append(eval(c.args.get(argi++)).asInt());
+                }
+                case 'c' -> {
+                    requireArg(c, argi, fmtExpr);
+                    sb.append((char) eval(c.args.get(argi++)).asInt());
+                }
+                case 's' -> {
+                    requireArg(c, argi, fmtExpr);
+                    Value v = eval(c.args.get(argi++));
+                    sb.append(readCString(v.asInt()));
+                }
+                case 'f' -> {
+                    requireArg(c, argi, fmtExpr);
+                    sb.append(String.format("%.6f", eval(c.args.get(argi++)).asDouble()));
+                }
+                default -> throw DsvizError.unsupported(c.line, c.col,
+                        "printf 格式符 %" + spec + "（仅支持 %d %c %s %f %%）");
+            }
+        }
+        appendOutput(sb.toString());
+        return Value.ofInt(sb.length());
+    }
+
+    private void requireArg(Ast.Call c, int index, Ast.Expr fmt) {
+        if (index >= c.args.size()) {
+            throw DsvizError.compile(fmt.line, fmt.col,
+                    "printf 的格式串需要的参数比实际给的多",
+                    "数一数格式串里的 %d/%c/%s/%f 个数。");
+        }
+    }
+
+    private String readCString(int addr) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 4096; i++) {
+            byte b = mem.readByte(addr + i);
+            if (b == 0) {
+                break;
+            }
+            sb.append((char) (b & 0xFF));
+        }
+        return sb.toString();
+    }
+
+    Value doMalloc(Ast.Call c) {
+        if (c.args.isEmpty()) {
+            throw DsvizError.compile(c.line, c.col, "malloc 缺少参数", "写法：malloc(sizeof(LNode))");
+        }
+        int size = eval(c.args.get(0)).asInt();
+        int addr = allocator.malloc(mem, budget, size, new CType.Ptr(CType.CHAR), "malloc", c.line, c.col);
+        emit(Kind.ALLOC, c.line, c.col, "malloc(" + size + ") → " + hex(addr), null);
+        return Value.ofPtr(CType.CHAR, addr);
+    }
+
+    Value doFree(Ast.Call c) {
+        if (c.args.isEmpty()) {
+            return Value.ofInt(0);
+        }
+        Value p = eval(c.args.get(0));
+        int addr = p.asInt();
+        Mem.Block b = mem.find(addr);
+        int size = b == null ? 0 : b.size;
+        mem.free(addr);
+        allocator.free(addr, size);
+        emit(Kind.FREE, c.line, c.col, "free(" + hex(addr) + ")", null);
+        return Value.ofInt(0);
+    }
+
+    private int internString(String s) {
+        Mem.Block b = mem.allocGlobal(s.length() + 1, new CType.Arr(CType.CHAR, s.length() + 1), "字符串字面量");
+        for (int i = 0; i < s.length(); i++) {
+            mem.writeByte(b.addr + i, (byte) s.charAt(i));
+        }
+        mem.writeByte(b.addr + s.length(), (byte) 0);
+        return b.addr;
+    }
+
+    // ============================ 左值 ============================
+
+    private LValue lookup(String name) {
+        Frame fr = frames.peek();
+        if (fr != null) {
+            LValue lv = fr.locals.get(name);
+            if (lv != null) {
+                return lv;
+            }
+        }
+        return globals.get(name);
+    }
+
+    private LValue lvalue(Ast.Expr e) {
+        if (e instanceof Ast.Ident id) {
+            LValue lv = lookup(id.name);
+            if (lv == null) {
+                throw DsvizError.compile(id.line, id.col, "未声明的标识符 '" + id.name + "'", null);
+            }
+            return lv;
+        }
+        if (e instanceof Ast.Member m) {
+            return memberLV(m);
+        }
+        if (e instanceof Ast.Index ix) {
+            return indexedLV(ix, true);
+        }
+        if (e instanceof Ast.Unary u && u.op.equals("*")) {
+            Value p = eval(u.operand);
+            return deref(p, u.line, u.col, src(u.operand));
+        }
+        throw DsvizError.compile(e.line, e.col, "赋值左边必须是变量（不能是表达式）", null);
+    }
+
+    private LValue memberLV(Ast.Member m) {
+        CType.Struct st;
+        int baseAddr;
+        if (m.arrow) {
+            Value p = eval(m.target);
+            if (p.asInt() == 0) {
+                throw DsvizError.runtime(m.line, m.col,
+                        "空指针解引用：" + (m.target instanceof Ast.Ident id ? id.name : "指针")
+                                + " 是 NULL，访问 " + (m.target instanceof Ast.Ident id2 ? id2.name : "")
+                                + "->" + m.name + " 非法",
+                        "先判断指针是否为 NULL，或检查 malloc 是否成功。");
+            }
+            Mem.Block b = mem.find(p.asInt());
+            if (b == null) {
+                throw DsvizError.runtime(m.line, m.col,
+                        "访问了未分配的内存（地址 " + hex(p.asInt()) + "）", "检查指针是否已被 free。");
+            }
+            CType t = p.type.pointee();
+            if (t instanceof CType.Ref r) {
+                t = r.base;
+            }
+            if (!(t instanceof CType.Struct s2)) {
+                throw DsvizError.compile(m.line, m.col, "-> 左边不是结构体指针", null);
+            }
+            st = s2;
+            baseAddr = p.asInt();
+        } else {
+            Value v = eval(m.target);
+            if (v.type instanceof CType.Ref r) {
+                st = (CType.Struct) r.base;
+            } else if (v.type instanceof CType.Struct s2) {
+                st = s2;
+            } else {
+                throw DsvizError.compile(m.line, m.col, ". 左边不是结构体", null);
+            }
+            baseAddr = v.asInt();
+        }
+        FieldInfo fi = st.def.fields.get(m.name);
+        if (fi == null) {
+            throw DsvizError.compile(m.line, m.col,
+                    st.display() + " 里没有字段 '" + m.name + "'",
+                    "可用字段：" + st.def.fieldList());
+        }
+        return new LValue.Cell(mem, baseAddr + fi.offset, fi.type);
+    }
+
+    private LValue indexedLV(Ast.Index ix, boolean forWrite) {
+        CType at = ix.array.type;
+        Value idxV = eval(ix.index);
+        int index = idxV.asInt();
+
+        CType elem;
+        int baseAddr;
+        if (at instanceof CType.Arr arr) {
+            elem = arr.elem;
+            Value base = eval(ix.array);
+            baseAddr = base.asInt();
+            if (index < 0 || index >= arr.len) {
+                String what = "数组下标越界：下标 " + index + " 超出合法范围 [0, " + (arr.len - 1) + "]";
+                // 分级策略（DESIGN §10.2）：读 → 标红继续；写 → 中止
+                if (forWrite) {
+                    throw DsvizError.runtime(ix.line, ix.col, what,
+                            "越界写会覆盖别的数据，已中止；检查循环边界（教材里常见 j <= n 与 j < n 混淆）。");
+                }
+                if (strictBounds) {
+                    throw DsvizError.runtime(ix.line, ix.col, what,
+                            "严格模式已打开：越界读也会中止。");
+                }
+                emit(Kind.ERROR, ix.line, ix.col,
+                        what + "（已按 C 的真实行为继续执行，读到的是相邻内存）",
+                        null);
+            }
+        } else if (at instanceof CType.Ptr p) {
+            elem = p.base;
+            Value base = eval(ix.array);
+            baseAddr = base.asInt();
+            Mem.Block b = mem.find(baseAddr);
+            if (b == null) {
+                throw DsvizError.runtime(ix.line, ix.col,
+                        "通过空指针或未分配内存做下标访问（地址 " + hex(baseAddr) + "）", null);
+            }
+        } else {
+            throw DsvizError.compile(ix.line, ix.col, "对非数组/指针使用了下标", null);
+        }
+        return new LValue.Cell(mem, baseAddr + index * Math.max(1, elem.size()), elem);
+    }
+
+    private LValue deref(Value p, int line, int col, String name) {
+        if (p.asInt() == 0) {
+            throw DsvizError.runtime(line, col,
+                    "空指针解引用：" + (name == null ? "指针" : name) + " 是 NULL",
+                    "先判断是否为 NULL，或检查 malloc 是否成功。");
+        }
+        Mem.Block b = mem.find(p.asInt());
+        if (b == null) {
+            throw DsvizError.runtime(line, col,
+                    "解引用了未分配的内存（地址 " + hex(p.asInt()) + "）",
+                    "指针可能已被 free，或从未 malloc。");
+        }
+        CType t = p.type.pointee();
+        if (t == null) {
+            t = CType.INT;
+        }
+        return new LValue.Cell(mem, p.asInt(), t);
+    }
+
+    // ============================ 类型转换 ============================
+
+    private Value coerce(Value v, CType target) {
+        if (v == null) {
+            return Value.zero(target);
+        }
+        if (target instanceof CType.Ref r) {
+            return coerce(v, r.base);
+        }
+        if (target == CType.DOUBLE || target == CType.FLOAT) {
+            return v.type == CType.DOUBLE ? v.asType(target) : Value.ofDouble(v.asInt()).asType(target);
+        }
+        if (target == CType.CHAR) {
+            return Value.ofChar(v.asInt());
+        }
+        if (target.isInteger()) {
+            return Value.ofInt(v.type == CType.DOUBLE ? (int) v.asDouble() : v.asInt());
+        }
+        if (target instanceof CType.Ptr || target instanceof CType.Arr) {
+            if (v.type instanceof CType.Ptr || v.type instanceof CType.Arr) {
+                return v.asType(target);
+            }
+            return Value.ofPtr(target.pointee(), v.asInt()).asType(target);
+        }
+        return v.asType(target);
+    }
+
+    // ============================ 事件 ============================
+
+    private void emit(Kind kind, int line, int col, String note, List<Event.StatView> stats) {
+        if (suppress) {
+            return;
+        }
+        seq++;
+        String out = takeOutput();
+        Event e = new Event(seq, line, col, kind, snapshotFrames(), snapshotVars(),
+                snapshotBlocks(), note, out.isEmpty() ? "" : out,
+                stats == null ? List.of() : stats, 1);
+        sink.emit(e);
+    }
+
+    private List<Event.FrameInfo> snapshotFrames() {
+        List<Event.FrameInfo> out = new ArrayList<>();
+        int depth = 0;
+        for (var it = frames.descendingIterator(); it.hasNext(); depth++) {
+            Frame f = it.next();
+            out.add(new Event.FrameInfo(f.func, f.callLine, f.callCol, depth));
+        }
+        return out;
+    }
+
+    private List<Event.VarView> snapshotVars() {
+        List<Event.VarView> out = new ArrayList<>();
+        Frame fr = frames.peek();
+        for (Map.Entry<String, LValue> e : globals.entrySet()) {
+            out.add(varView(e.getKey(), e.getValue(), "GLOBAL"));
+        }
+        if (fr != null) {
+            for (Map.Entry<String, LValue> e : fr.locals.entrySet()) {
+                out.add(varView(e.getKey(), e.getValue(), "LOCAL"));
+            }
+        }
+        return out;
+    }
+
+    private Event.VarView varView(String name, LValue lv, String scope) {
+        Value v;
+        try {
+            v = lv.get();
+        } catch (RuntimeException ex) {
+            v = null;
+        }
+        String ref = null;
+        String val;
+        if (v != null && (v.type instanceof CType.Ptr || v.type instanceof CType.Arr
+                || v.type instanceof CType.Struct) && v.bits != 0) {
+            ref = idOf((int) v.bits);
+            val = hex((int) v.bits);
+        } else if (v != null && v.type instanceof CType.Struct) {
+            val = "{…}";
+        } else {
+            val = v == null ? "?" : v.toString();
+        }
+        return new Event.VarView(name, lv.type().display(), val, lv.addr(), ref, scope,
+                lv.isRef() ? "ref" : "normal");
+    }
+
+    private List<Event.BlockView> snapshotBlocks() {
+        List<Event.BlockView> out = new ArrayList<>();
+        for (Mem.Block b : mem.blocks()) {
+            if (!b.alive) {
+                continue;
+            }
+            out.add(new Event.BlockView(idOf(b.addr), b.addr, b.size, cellsOf(b),
+                    "normal", b.type instanceof CType.Arr ? "array" : "struct", b.tag));
+        }
+        return out;
+    }
+
+    private List<Event.CellView> cellsOf(Mem.Block b) {
+        List<Event.CellView> cells = new ArrayList<>();
+        CType t = b.type;
+        if (t instanceof CType.Struct s) {
+            for (FieldInfo f : s.def.fields.values()) {
+                int addr = b.addr + f.offset;
+                if (f.type instanceof CType.Arr arr && arr.elem.isNumeric()) {
+                    for (int i = 0; i < arr.len; i++) {
+                        cells.add(cellOf(f.name, addr + i * arr.elem.size(), arr.elem, "[" + i + "]"));
+                    }
+                } else if (f.type instanceof CType.Arr || f.type instanceof CType.Struct) {
+                    cells.add(new Event.CellView(f.name, "…", null, "dim", ""));
+                } else {
+                    cells.add(cellOf(f.name, addr, f.type, ""));
+                }
+            }
+            return cells;
+        }
+        if (t instanceof CType.Arr arr) {
+            for (int i = 0; i < arr.len; i++) {
+                cells.add(cellOf("elem", b.addr + i * arr.elem.size(), arr.elem, "[" + i + "]"));
+            }
+            return cells;
+        }
+        cells.add(cellOf(b.tag == null ? "value" : b.tag, b.addr, t, ""));
+        return cells;
+    }
+
+    private Event.CellView cellOf(String k, int addr, CType t, String flag) {
+        if (t instanceof CType.Struct || t instanceof CType.Arr) {
+            return new Event.CellView(k, hex(addr), idOf(addr), "normal", flag);
+        }
+        if (t == CType.CHAR) {
+            int v = mem.readByte(addr);
+            return new Event.CellView(k, String.valueOf(v), null, "normal",
+                    flag.isEmpty() ? "'" + (char) v + "'" : flag);
+        }
+        if (t == CType.DOUBLE || t == CType.FLOAT) {
+            return new Event.CellView(k, String.valueOf(mem.readDouble(addr)), null, "normal", flag);
+        }
+        int v = mem.readInt(addr);
+        if (t instanceof CType.Ptr || t instanceof CType.Ref) {
+            if (v == 0) {
+                return new Event.CellView(k, "NULL", null, "normal", flag);
+            }
+            return new Event.CellView(k, hex(v), idOf(v), "normal", flag);
+        }
+        // 整型数组里存的是字符码时，把字符显示在角标上（ElemType=int 的教学友好处理）
+        String extra = flag;
+        if (v >= 32 && v < 127) {
+            extra = (flag.isEmpty() ? "" : flag + " ") + "'" + (char) v + "'";
+        }
+        return new Event.CellView(k, String.valueOf(v), null, "normal", extra);
+    }
+
+    private String idOf(int addr) {
+        Mem.Block b = mem.find(addr);
+        if (b == null) {
+            return null;
+        }
+        return blockIds.computeIfAbsent(b.addr, a -> "b" + Integer.toHexString(a).toUpperCase());
+    }
+
+    public static String hex(int v) {
+        return String.format("0x%04X", v);
+    }
+
+    /** 把一次运行期错误也发成一帧，让 UI 能“停在出错的那一步”。 */
+    public void reportError(DsvizError e) {
+        int l = e.line() > 0 ? e.line() : line;
+        int c = e.col() > 0 ? e.col() : col;
+        suppress = false;
+        emit(Kind.ERROR, l, c, e.format(), null);
+    }
+
+    // ============================ 表达式源码（供 note 用） ============================
+
+    private String src(Ast.Expr e) {
+        String s = print(e);
+        return s.length() > 48 ? s.substring(0, 45) + "…" : s;
+    }
+
+    private String print(Ast.Expr e) {
+        if (e instanceof Ast.IntLit l) {
+            return String.valueOf(l.value);
+        }
+        if (e instanceof Ast.CharLit l) {
+            return "'" + (char) l.value + "'";
+        }
+        if (e instanceof Ast.DoubleLit l) {
+            return String.valueOf(l.value);
+        }
+        if (e instanceof Ast.StrLit l) {
+            return "\"" + l.value + "\"";
+        }
+        if (e instanceof Ast.Ident id) {
+            return id.name;
+        }
+        if (e instanceof Ast.Binary b) {
+            return print(b.left) + " " + b.op + " " + print(b.right);
+        }
+        if (e instanceof Ast.Unary u) {
+            if (u.op.endsWith("++") || u.op.endsWith("--")) {
+                return print(u.operand) + u.op.substring(1);
+            }
+            return u.op + print(u.operand);
+        }
+        if (e instanceof Ast.Assign a) {
+            return print(a.target) + " " + a.op + " " + print(a.value);
+        }
+        if (e instanceof Ast.Call c) {
+            StringBuilder sb = new StringBuilder(print(c.callee)).append('(');
+            for (int i = 0; i < c.args.size(); i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(print(c.args.get(i)));
+            }
+            return sb.append(')').toString();
+        }
+        if (e instanceof Ast.Member m) {
+            return print(m.target) + (m.arrow ? "->" : ".") + m.name;
+        }
+        if (e instanceof Ast.Index ix) {
+            return print(ix.array) + "[" + print(ix.index) + "]";
+        }
+        if (e instanceof Ast.Cast c) {
+            return "(" + c.target.display() + ")" + print(c.value);
+        }
+        if (e instanceof Ast.Sizeof sz) {
+            return "sizeof(" + (sz.target != null ? sz.target.display() : print(sz.value)) + ")";
+        }
+        if (e instanceof Ast.Ternary t) {
+            return print(t.cond) + " ? " + print(t.then) + " : " + print(t.otherwise);
+        }
+        return "…";
+    }
+}

@@ -1,0 +1,94 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Zefyro-N
+ * SPDX-License-Identifier: MIT
+ */
+package com.dsviz.core.event;
+
+import java.util.List;
+
+/**
+ * <b>唯一的跨层契约</b>（DESIGN §7.2）：引擎不知道视图存在，视图不知道 C 语言存在。
+ *
+ * <p>三条契约要求（v1.1 补强）：
+ * <ol>
+ *   <li>{@code blocks.addr} 必须是 {@code Allocator} 真实分配的地址，不是伪造常量；</li>
+ *   <li>{@code vars} 同时包含全局变量与当前帧局部变量，用 {@link VarView#scope} 区分；</li>
+ *   <li>{@code output} 只放<b>本帧增量</b>，回放时按帧累加（否则回退时输出对不上）。</li>
+ * </ol>
+ *
+ * @param seq    帧序号（从 1 开始，去重合并后保持首个帧的序号）
+ * @param repeat 同态合并次数（1 = 没有合并）
+ */
+public record Event(int seq, int line, int col, Kind kind,
+                    List<FrameInfo> frames, List<VarView> vars, List<BlockView> blocks,
+                    String note, String output, List<StatView> stats, int repeat) {
+
+    /** 调用栈的一层。 */
+    public record FrameInfo(String func, int line, int col, int depth) {
+    }
+
+    /** 变量（栈区 / 全局区）。{@code scope} 取值 {@code GLOBAL} 或 {@code LOCAL}。 */
+    public record VarView(String name, String type, String value, int addr,
+                          String ref, String scope, String state) {
+    }
+
+    /** 内存块。{@code role} 取值 {@code struct}/{@code array}/{@code node}/{@code fold}。 */
+    public record BlockView(String id, int addr, int size, List<CellView> cells,
+                            String state, String role, String tag) {
+    }
+
+    /** 内存块里的一个单元格。{@code ref} 指向另一个块的 id（指针域）。 */
+    public record CellView(String k, String v, String ref, String state, String flag) {
+    }
+
+    /** 统计项（n / 移动次数 / 比较次数 …）。 */
+    public record StatView(String k, String v) {
+    }
+
+    /** 给人看的单行摘要（事件调试面板用，P2 由四视图取代）。 */
+    public String summary() {
+        StringBuilder sb = new StringBuilder();
+        sb.append('#').append(seq)
+                .append(" L").append(line).append(':').append(col)
+                .append(' ').append(kind);
+        if (repeat > 1) {
+            sb.append(" ×").append(repeat);
+        }
+        if (note != null && !note.isEmpty()) {
+            sb.append(" — ").append(note);
+        }
+        if (output != null && !output.isEmpty()) {
+            sb.append("  [输出] ").append(output.replace("\n", "\\n"));
+        }
+        return sb.toString();
+    }
+
+    /** 找某个变量（按名字），找不到返回 null。 */
+    public VarView var(String name) {
+        for (VarView v : vars) {
+            if (v.name().equals(name)) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    /** 找某个单元格：块 id + 字段名（+ 序号）。 */
+    public CellView cell(String blockId, String field, int index) {
+        for (BlockView b : blocks) {
+            if (!b.id().equals(blockId)) {
+                continue;
+            }
+            int seen = 0;
+            for (CellView c : b.cells()) {
+                if (c.k().equals(field)) {
+                    if (seen == index) {
+                        return c;
+                    }
+                    seen++;
+                }
+            }
+        }
+        return null;
+    }
+}
