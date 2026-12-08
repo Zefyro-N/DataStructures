@@ -1,0 +1,18 @@
+# ---- 构建产物 ----
+target/
+dist/
+*.jar
+*.class
+
+# ---- IDE ----
+.idea/
+*.iml
+.vscode/
+*.ipr
+*.iws
+
+# ---- 运行期杂项 ----
+*.log
+hs_err_pid*.log
+*.tmp
+.DS_Store

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据结构的存储模式 · 可视化教学工具</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ============ 左侧导航 ============ -->
+  <aside id="sidebar">
+    <div class="brand">
+      <div class="logo">DS</div>
+      <div class="brand-txt">
+        <b>数据结构的存储模式</b>
+        <span>逻辑结构 · 存储结构 · 同步可视化</span>
+      </div>
+    </div>
+    <nav id="nav"></nav>
+    <div class="sidebar-foot">
+      <kbd>←</kbd><kbd>→</kbd> 单步 &nbsp; <kbd>空格</kbd> 播放/暂停
+      <br><span class="dim">依据《数据结构（C 语言版）（第 2 版）》</span>
+    </div>
+  </aside>
+
+  <!-- ============ 主区 ============ -->
+  <main>
+    <header id="head">
+      <div class="head-main">
+        <h2 id="title">请选择左侧的数据结构</h2>
+        <p id="desc"></p>
+      </div>
+      <div id="ops"></div>
+    </header>
+
+    <div id="panes">
+      <section class="pane" id="paneCode">
+        <div class="pane-head"><i class="dot d1"></i>代码<em>C 语言版</em></div>
+        <div class="pane-body"><ol id="codeView"></ol></div>
+      </section>
+
+      <section class="pane" id="paneLogic">
+        <div class="pane-head"><i class="dot d2"></i>逻辑结构<em>元素之间的逻辑关系</em></div>
+        <div class="pane-body"><div id="logicView"></div></div>
+      </section>
+
+      <section class="pane" id="paneMem">
+        <div class="pane-head"><i class="dot d3"></i>物理存储<em>内存中的真实样子</em></div>
+        <div class="pane-body"><div id="memView"></div></div>
+      </section>
+    </div>
+
+    <div id="noteBar">
+      <span class="note-idx" id="noteIdx">#0</span>
+      <span id="note">—</span>
+      <div id="stats"></div>
+    </div>
+
+    <div id="controls">
+      <button data-act="first" title="回到第一步">⏮</button>
+      <button data-act="prev" title="上一步">◀ 上一步</button>
+      <button data-act="play" id="btnPlay" class="primary" title="自动播放/暂停">▶ 播放</button>
+      <button data-act="next" title="下一步">下一步 ▶</button>
+      <button data-act="last" title="跳到末尾">⏭</button>
+      <div class="seek"><input type="range" id="seek" min="0" max="0" value="0" step="1"></div>
+      <span id="counter" class="counter">0 / 0</span>
+      <label class="speed" title="自动播放速度">
+        <span>速度</span>
+        <input type="range" id="speed" min="120" max="1600" step="20" value="800">
+      </label>
+    </div>
+  </main>
+
+</div>
+
+<script src="js/core/core.js"></script>
+<script src="js/core/player.js"></script>
+<script src="js/views/code.js"></script>
+<script src="js/views/logic.js"></script>
+<script src="js/views/mem.js"></script>
+<script src="js/modules/linear.js"></script>
+<script src="js/modules/stackqueue.js"></script>
+<script src="js/modules/array.js"></script>
+<script src="js/modules/tree.js"></script>
+<script src="js/modules/graph.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

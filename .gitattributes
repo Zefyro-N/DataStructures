@@ -1,0 +1,4 @@
+# legacy/ 是旧 Web 版基线，必须与原始文件逐字节一致（原文件为 LF-only、无 CR）。
+# 因此对 legacy/ 关闭一切换行转换，避免 git 在检出时改写基线。
+# 参考：reports/TASK-0000-project-init-review-v1.0.md §1.2
+legacy/** -text
