@@ -117,6 +117,10 @@ public class MainApp extends javafx.application.Application {
     /** 最近一次载入的示例/配置里带的预填输入（run() 重建配置时要带上，否则会丢）。 */
     private java.util.List<String> sampleInput = java.util.List.of();
     private String sampleInputText;
+    /** 载入示例时的源码 + 视图提示：只有"编辑器内容仍是这个示例"时才沿用视图提示。 */
+    private String loadedSampleCode = "";
+    private String sampleViewLayout;
+    private String sampleViewRoot;
     /** 三档判定角标。 */
     private Label verdictLabel;
     private final javafx.animation.PauseTransition verdictDebounce =
@@ -536,12 +540,23 @@ public class MainApp extends javafx.application.Application {
             argsArea.setText(prettyArgs(cfg));
             sampleInput = cfg.inputValues;
             sampleInputText = cfg.inputText;
+            loadedSampleCode = editor.getText();
+            sampleViewLayout = cfg.viewLayout;
+            sampleViewRoot = cfg.viewRoot;
             setStatus("已载入示例 " + name);
         } catch (RuntimeException ex) {
             setStatus("示例载入失败：" + ex.getMessage());
         }
     }
 
+    /**
+     * 只截出 {@code "args"} 对应的那个对象（大括号配平）。
+     *
+     * <p>以前用「从 args 的 <code>{</code> 到全文最后一个 <code>}</code>」，会把 {@code view} /
+     * {@code input} 这些键也带进来；而启动器面板的值又会被 {@code run()} 拼回
+     * {@code {"entry":..,"args":..}}，于是<b>上一个示例的视图提示会跟着泄漏到下一段代码</b>
+     * （实测：载入 seqlist 示例后再粘贴 Floyd 代码，本该出矩阵表格却一片空白）。
+     */
     private String prettyArgs(LaunchConfig cfg) {
         String raw = cfg.raw();
         int i = raw.indexOf("\"args\"");
@@ -549,8 +564,22 @@ public class MainApp extends javafx.application.Application {
             return raw;
         }
         int b = raw.indexOf('{', i);
-        int e = raw.lastIndexOf('}');
-        return (b < 0 || e <= b) ? raw : raw.substring(b, e).trim();
+        if (b < 0) {
+            return "{}";
+        }
+        int depth = 0;
+        for (int k = b; k < raw.length(); k++) {
+            char c = raw.charAt(k);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return raw.substring(b, k + 1).trim();
+                }
+            }
+        }
+        return raw.substring(b).trim();
     }
 
     private void parseOnly() {
@@ -583,10 +612,14 @@ public class MainApp extends javafx.application.Application {
                 String json = "{\"entry\":\"" + entry + "\",\"args\":"
                         + (args == null || args.isBlank() ? "{}" : args.trim()) + "}";
                 LaunchConfig base = LaunchConfig.parse(json);
+                // 视图提示只在"编辑器内容仍是这个示例"时沿用：粘了自己的代码还挂着
+                // 上一个示例的 TREE/LIST，就会把新代码画成错的结构（实测踩过）。
+                boolean sameAsSample = loadedSampleCode != null && !loadedSampleCode.isBlank()
+                        && code.strip().equals(loadedSampleCode.strip());
                 // 把示例自带的预填输入带上（rand/scanf 的示例多半靠它无人值守跑完）
                 cfg = new LaunchConfig(base.entry, java.util.Map.of(), base.raw(),
-                        forcedView != null ? forcedView : base.viewLayout,
-                        forcedRoot != null ? forcedRoot : base.viewRoot,
+                        forcedView != null ? forcedView : (sameAsSample ? sampleViewLayout : null),
+                        forcedRoot != null ? forcedRoot : (sameAsSample ? sampleViewRoot : null),
                         sampleInput, sampleInputText, base.viewDirected);
             } else if (!sampleInput.isEmpty() || (sampleInputText != null && !sampleInputText.isBlank())) {
                 // 没有入口但有预填输入：粘贴场景下 main 自己会跑，输入仍要按序喂进去

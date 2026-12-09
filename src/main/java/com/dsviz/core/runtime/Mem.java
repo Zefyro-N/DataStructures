@@ -40,6 +40,13 @@ public final class Mem {
         public final byte[] data;
         public CType type;      // malloc 出来的块可由强转目标「补上」真实类型（见 Interpreter 的 Cast 分支）
         public final String tag;
+        /**
+         * 这块内存里装了几个「元素」（TASK-0012 §二-1）。
+         *
+         * <p>默认 1；当 {@code malloc(n * sizeof(结构体))} 且 {@code n >= 2} 时由 Cast/赋值路径
+         * 补成 n —— 这样内存视图能<b>逐元素</b>展开，逻辑推断也能按下标连边（哈夫曼的 HT 就是这种）。
+         */
+        public int count = 1;
         public boolean alive = true;
 
         Block(int addr, int size, CType type, String tag) {
@@ -78,6 +85,9 @@ public final class Mem {
     /** 写进数组元素的次数（排序的“移动次数”）。 */
     public int arrayWrites = 0;
 
+    /** 每个地址累计被写的次数（跨帧；距离矩阵判据用）。 */
+    private final java.util.Map<Integer, Integer> writeCounts = new java.util.HashMap<>();
+
     /** 临时关掉痕迹记录：渲染快照时会大量读单元格，那不是程序行为。 */
     public void setMarking(boolean on) {
         this.marking = on;
@@ -92,7 +102,18 @@ public final class Mem {
     public void noteWrite(int addr) {
         if (marking) {
             writes.add(addr);
+            writeCounts.merge(addr, 1, Integer::sum);
         }
+    }
+
+    /**
+     * 某个地址<b>累计</b>被写过多少次（跨帧、含当前帧）。
+     *
+     * <p>用途：区分"真邻接矩阵"（写完一次就不动）与"距离矩阵"（Floyd 的 D 会被反复更新）
+     * ——TASK-0012 §二-3 的判据就是"数值在同一示例的不同帧之间发生变化"。
+     */
+    public int writeCount(int addr) {
+        return writeCounts.getOrDefault(addr, 0);
     }
 
     /** 取走本帧的读/写痕迹并清空。 */

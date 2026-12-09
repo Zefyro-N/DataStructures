@@ -82,17 +82,52 @@ public final class LogicBuilder {
                                     Function<Integer, String> idOf,
                                     java.util.function.IntPredicate isDone,
                                     Set<Integer> readAddrs, Set<Integer> wroteAddrs) {
+        return build(mem, vars, arrays, outer, hint, root, directed, idOf, isDone,
+                readAddrs, wroteAddrs, true);
+    }
+
+    /**
+     * @param treeGrown 保留参数位（本任务最终未用它做逐帧门控）。
+     *
+     * <p>取舍记录：按提示词字面"1 结点 0 边判 NONE"逐帧执行时，实测 bitree/bst/avl/threaded
+     * 会丢掉 20–51% 的树帧（建树过程中本来就只有 1 个结点，那是准确而非假）。
+     * 因此改为<b>整段断言</b>：某个示例/语料全程从未出现 ≥2 结点的树 ⇒ 判为假可视化。
+     * 详见 TASK-0012 汇报 §11-①。
+     */
+    public static Event.Logic build(Mem mem, Map<String, LValue> vars,
+                                    Map<String, LValue> arrays,
+                                    Map<String, LValue> outer,
+                                    Event.Layout hint, String root,
+                                    Boolean directed,
+                                    Function<Integer, String> idOf,
+                                    java.util.function.IntPredicate isDone,
+                                    Set<Integer> readAddrs, Set<Integer> wroteAddrs,
+                                    boolean treeGrown) {
         try {
-            return new LogicBuilder(mem, vars, arrays, outer, idOf, isDone, readAddrs, wroteAddrs)
-                    .doBuild(hint, root, directed);
+            LogicBuilder b = new LogicBuilder(mem, vars, arrays, outer, idOf, isDone,
+                    readAddrs, wroteAddrs);
+            b.treeGrown = treeGrown;
+            return b.doBuild(hint, root, directed);
         } catch (RuntimeException ex) {
             return Event.Logic.EMPTY;
         }
     }
 
+    /** 本次运行是否已经出现过 ≥2 结点的树（见 build 的重载）。 */
+    private boolean treeGrown = true;
+
     private Event.Logic doBuild(Event.Layout hint, String root, Boolean directedOverride) {
         if (hint == Event.Layout.BARS) {
             return bars(root);
+        }
+        // 下标型二叉树（TASK-0012 §二-2）：lchild/rchild 是 int 下标。指针型优先，这里只兜底。
+        // 也覆盖 hint=LIST/VLIST 的情形：示例 json 里写着 LIST 但数据其实是下标树时，
+        // 数据事实优先于过时的配置（huffman.json 就是这种情况）。
+        if (hint == null || hint == Event.Layout.LIST || hint == Event.Layout.VLIST) {
+            Event.Logic indexTree = indexTreeAuto();
+            if (indexTree != null) {
+                return indexTree;
+            }
         }
         if (hint == Event.Layout.TREE || (hint == null && (anyVarHas("lchild") || anyVarHas("left")))) {
             return tree(findVar(hint == Event.Layout.TREE ? root : null, "lchild", "left", "lc"));
@@ -462,6 +497,14 @@ public final class LogicBuilder {
         if (st == null) {
             return blockList();
         }
+        // 下标型树（TASK-0012 §二-2）：lchild/rchild 是 int 下标而不是指针。
+        // 只在指针型判不出来时才走这里 —— 两者互斥，指针型天然优先。
+        if (isIndexTree(st)) {
+            Event.Logic idx = treeByIndex(st, baseOf(rootLv));
+            if (idx != null) {
+                return idx;
+            }
+        }
         boolean isPtr = rootLv.type() instanceof CType.Ptr || rootLv.type() instanceof CType.Ref;
         int rootAddr = isPtr ? rootLv.get().asInt() : rootLv.addr();
         Set<Integer> ptrs = pointerValues();
@@ -470,11 +513,172 @@ public final class LogicBuilder {
         List<Event.Edge> edges = new ArrayList<>();
         List<Event.Mark> marks = new ArrayList<>();
         String rootId = walkTree(st, rootAddr, nodes, edges, ptrs, 0);
-        if (rootId != null) {
-            marks.add(new Event.Mark(rootId, "T", "top"));
+        if (rootId == null) {
+            return Event.Logic.EMPTY;
         }
+        marks.add(new Event.Mark(rootId, "T", "top"));
         return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
                 "逻辑结构：二叉树（lchild / rchild 是父子关系的唯一来源）");
+    }
+
+    // ======================= 下标型二叉树（哈夫曼 / 教材顺序存储） =======================
+
+    /**
+     * 在作用域里找一个"用下标表示孩子的结构体"，并把它的数组画成树。
+     *
+     * <p>会看 {@code Ref(Ptr(结构体))} 这种二重包装——教材的
+     * {@code void HuffmanCoding(HuffmanTree &HT, ...)} 就是这个形状，而 {@link #asStruct}
+     * 只认一层，所以这里单独放宽，避免改动全局判定（那样会影响别的示例布局）。
+     */
+    private Event.Logic indexTreeAuto() {
+        for (LValue lv : vars.values()) {
+            CType.Struct st = asStructDeep(lv.type());
+            if (st == null || !isIndexTree(st)) {
+                continue;
+            }
+            Event.Logic got = treeByIndex(st, baseOf(lv));
+            if (got != null) {
+                return got;
+            }
+        }
+        return null;
+    }
+
+    /** 比 {@link #asStruct} 多解一层：{@code Ref(Ptr(Struct))}。 */
+    private static CType.Struct asStructDeep(CType t) {
+        if (t instanceof CType.Ref r) {
+            return asStruct(r.base);
+        }
+        return asStruct(t);
+    }
+
+    /** 结构体是否"用 int 下标表示孩子"（lchild/rchild 或别名，且类型是整型而不是指针）。 */
+    private boolean isIndexTree(CType.Struct st) {
+        int l = aliasOffset(st, "lchild");
+        int r = aliasOffset(st, "rchild");
+        if (l < 0 || r < 0) {
+            return false;
+        }
+        CType lt = fieldTypeOf(st, "lchild");
+        CType rt = fieldTypeOf(st, "rchild");
+        return isIntLike(lt) && isIntLike(rt);
+    }
+
+    private static boolean isIntLike(CType t) {
+        return t == CType.INT || (t instanceof CType.Prim && t.size() == 4);
+    }
+
+    /** 按别名组取字段的<b>真实类型</b>（aliasOffset 只给偏移）。 */
+    private static CType fieldTypeOf(CType.Struct st, String canonical) {
+        for (String[] group : FIELD_ALIASES) {
+            if (!group[0].equals(canonical)) {
+                continue;
+            }
+            for (String name : group) {
+                FieldInfo f = st.def.fields.get(name);
+                if (f != null) {
+                    return f.type;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 按下标连边：结点 i 在 {@code base + i*sizeof(结构体)}，孩子是 {@code lchild[i] / rchild[i]}，
+     * {@code 0}（或 {@code -1}）表示空；{@code parent[i]} 为 {@code 0/-1} 且有孩子者即根。
+     *
+     * @return 判不出（元素数 < 2、找不到根、结点数 < 2）时返回 {@code null}，由调用方退回指针型/块列表
+     */
+    private Event.Logic treeByIndex(CType.Struct st, int base) {
+        if (base == 0) {
+            return null;
+        }
+        Mem.Block b = mem.find(base);
+        int count = b == null ? 0 : b.count;
+        if (count < 2 || st.size() <= 0) {
+            return null;
+        }
+        int es = st.size();
+        int lOff = aliasOffset(st, "lchild");
+        int rOff = aliasOffset(st, "rchild");
+        int pOff = fieldOffset(st, "parent");
+        int wOff = weightOffset(st);
+
+        int root = -1;
+        for (int i = 0; i < count; i++) {
+            int a = base + i * es;
+            int parent = pOff < 0 ? 0 : mem.readInt(a + pOff);
+            boolean noParent = parent == 0 || parent == -1;
+            int l = mem.readInt(a + lOff);
+            int r = mem.readInt(a + rOff);
+            boolean hasChild = (l != 0 && l != -1) || (r != 0 && r != -1);
+            if (noParent && hasChild) {
+                root = i;               // 多个候选时取下标最大的（最近合并出来的那个）
+            }
+        }
+        if (root < 0) {
+            return null;
+        }
+        List<Event.Node> nodes = new ArrayList<>();
+        List<Event.Edge> edges = new ArrayList<>();
+        List<Event.Mark> marks = new ArrayList<>();
+        Set<Integer> visited = new LinkedHashSet<>();
+        String rootId = walkIndex(st, base, es, count, root, lOff, rOff, wOff,
+                nodes, edges, visited, 0);
+        if (rootId == null) {
+            return null;
+        }
+        marks.add(new Event.Mark(rootId, "T", "top"));
+        return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
+                "逻辑结构：二叉树（数组下标表示：lchild/rchild 存的是下标，0 表示空）");
+    }
+
+    private String walkIndex(CType.Struct st, int base, int es, int count, int idx,
+                             int lOff, int rOff, int wOff,
+                             List<Event.Node> nodes, List<Event.Edge> edges,
+                             Set<Integer> visited, int depth) {
+        if (idx <= 0 || idx >= count || depth > 20 || visited.contains(idx)
+                || nodes.size() > MAX_NODES) {
+            return null;
+        }
+        visited.add(idx);
+        int addr = base + idx * es;
+        String id = idOf.apply(addr);
+        if (id == null) {
+            return null;
+        }
+        String label = wOff >= 0 ? String.valueOf(mem.readInt(addr + wOff))
+                : nodeLabel(st, addr);
+        nodes.add(new Event.Node(id, label, "[" + idx + "]", stateOf(addr, pointerValues(), false)));
+        int l = mem.readInt(addr + lOff);
+        if (l != 0 && l != -1) {
+            String lid = walkIndex(st, base, es, count, l, lOff, rOff, wOff,
+                    nodes, edges, visited, depth + 1);
+            if (lid != null) {
+                edges.add(new Event.Edge(id, lid, "lchild", ""));
+            }
+        }
+        int r = mem.readInt(addr + rOff);
+        if (r != 0 && r != -1) {
+            String rid = walkIndex(st, base, es, count, r, lOff, rOff, wOff,
+                    nodes, edges, visited, depth + 1);
+            if (rid != null) {
+                edges.add(new Event.Edge(id, rid, "rchild", ""));
+            }
+        }
+        return id;
+    }
+
+    /** 权值字段（哈夫曼的 weight）——用于结点标签。 */
+    private static int weightOffset(CType.Struct st) {
+        for (String n : new String[]{"weight", "w", "freq"}) {
+            FieldInfo f = st.def.fields.get(n);
+            if (f != null && isIntLike(f.type)) {
+                return f.offset;
+            }
+        }
+        return -1;
     }
 
     private final Set<Integer> seen = new LinkedHashSet<>();
@@ -1275,6 +1479,12 @@ public final class LogicBuilder {
             if (!diagZero || offDiag == 0 || nonZero * 3 < offDiag) {
                 continue;                            // 对角非 0 / 非 0 太少：不是邻接矩阵
             }
+            // 距离矩阵（TASK-0012 §二-3）：方阵 + 对角全 0 + 有单元格被**反复改写**
+            // ⇒ 这是 Floyd / 最短路在逐轮松弛，不是邻接关系，应看矩阵表格而不是图。
+            if (distanceMatrixEvidence(base, n, stride)) {
+                return grid(lv, "逻辑结构：矩阵表格（" + e.getKey() + "[" + n + "][" + n
+                        + "]：数值随执行逐轮变化，判定为距离矩阵，不是邻接矩阵）");
+            }
             int sentinel = sentinelValue(g, n);
             boolean symmetric = true;
             for (int i = 0; i < n && symmetric; i++) {
@@ -1332,6 +1542,18 @@ public final class LogicBuilder {
                             + " 条边" + note + "）");
         }
         return null;
+    }
+
+    /** 有几个单元格被写过 2 次以上（>=1 就说明这个矩阵在被逐轮松弛）。 */
+    private boolean distanceMatrixEvidence(int base, int n, int stride) {
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (mem.writeCount(base + (i * stride + j) * 4) >= 2) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** 该值算不算"有边"：非 0 且不是哨兵。 */
@@ -1448,6 +1670,11 @@ public final class LogicBuilder {
     // ============================ 二维表格 ============================
 
     private Event.Logic grid(LValue lv) {
+        return grid(lv, null);
+    }
+
+    /** @param captionOverride 非空时替换默认 caption（距离矩阵要说明"这不是邻接矩阵"）。 */
+    private Event.Logic grid(LValue lv, String captionOverride) {
         CType t = lv.type();
         int base = baseOf(lv);
         int rows = 0;
@@ -1490,8 +1717,9 @@ public final class LogicBuilder {
             }
         }
         return new Event.Logic(Event.Layout.GRID, nodes, List.of(), marks,
-                "逻辑结构：二维数组 " + (nameOf(lv) == null ? "" : nameOf(lv) + " ")
-                        + "[" + rows + "][" + cols + "]（内存里是行主序的一维连续空间）");
+                captionOverride != null ? captionOverride
+                        : "逻辑结构：二维数组 " + (nameOf(lv) == null ? "" : nameOf(lv) + " ")
+                                + "[" + rows + "][" + cols + "]（内存里是行主序的一维连续空间）");
     }
 
     // ============================ 顺序结构 ============================
@@ -1528,7 +1756,7 @@ public final class LogicBuilder {
                     "[" + i + "]", "normal"));
         }
         return new Event.Logic(vertical ? Event.Layout.VLIST : Event.Layout.LIST, nodes, List.of(), marks,
-                "逻辑结构：线性表（" + n + " / " + arr.len + "）");
+                "逻辑结构：线性表（顺序存储，" + n + " / " + arr.len + "）");
     }
 
     // ============================ 兜底 ============================

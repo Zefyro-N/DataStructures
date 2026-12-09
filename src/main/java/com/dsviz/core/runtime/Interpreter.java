@@ -623,8 +623,15 @@ public final class Interpreter {
             // 否则内存视图只能把整个结点画成一个 0x… 单元（看不到 data / next）。
             if (c.target instanceof CType.Ptr p && p.base instanceof CType.Struct st) {
                 Mem.Block b = mem.find(v.asInt());
-                if (b != null && b.type instanceof CType.Ptr && p.base.size() == b.size) {
-                    b.type = st;
+                if (b != null && b.type instanceof CType.Ptr) {
+                    if (st.size() == b.size) {
+                        b.type = st;
+                    } else if (st.size() > 0 && b.size % st.size() == 0 && b.size / st.size() >= 2) {
+                        // (HuffmanTree)malloc((m+1)*sizeof(HTNode))：一块内存里装了 n 个结构体
+                        // （TASK-0012 §二-1）。这里记下 n，内存视图逐元素展开、树推断按下标连边。
+                        b.type = st;
+                        b.count = b.size / st.size();
+                    }
                 }
             }
             return coerce(v, c.target);
@@ -1576,7 +1583,11 @@ public final class Interpreter {
         Set<Integer> read = mem.takeMarks(false);
         mem.setMarking(false);
         Event.Logic logic = LogicBuilder.build(mem, visibleVars(), allArrayVars(), allVarChain(),
-                viewHint, viewRoot, viewDirected, this::idOf, this::isNodeDone, read, wrote);
+                viewHint, viewRoot, viewDirected, this::idOf, this::isNodeDone, read, wrote,
+                treeGrown);
+        if (logic != null && logic.layout() == Event.Layout.TREE && logic.nodes().size() >= 2) {
+            treeGrown = true;       // 这次运行真的长出树了，之后单结点帧也照常显示
+        }
         List<Event.StatView> st = stats != null ? stats : new java.util.ArrayList<>();
         if (logic != null && logic.layout() == Event.Layout.BARS) {
             st.add(new Event.StatView("比较", String.valueOf(cmps)));
@@ -1686,10 +1697,47 @@ public final class Interpreter {
                 lv.isRef() ? "ref" : "normal");
     }
 
+    /** 结构体在界面上的名字：优先 struct 标签，匿名结构体退回 typedef 别名（HTNode）。 */
+    private static String structName(CType.Struct st) {
+        String tag = st.def.tag;
+        if (tag != null && !tag.isBlank() && !"<anon>".equals(tag) && !"<anonymous>".equals(tag)) {
+            return tag;
+        }
+        String alias = st.def.alias;
+        if (alias != null && !alias.isBlank()) {
+            return alias;
+        }
+        return "elem";
+    }
+
+    /** 一块内存里最多拆成多少个逻辑单元（防止超大结构体数组把内存视图拖垮）。 */
+    private static final int MAX_ELEM_BLOCKS = 64;
+
     private List<Event.BlockView> snapshotBlocks() {
         List<Event.BlockView> out = new ArrayList<>();
         for (Mem.Block b : mem.blocks()) {
             if (!b.alive) {
+                continue;
+            }
+            // 堆上的「结构体数组」：malloc(n*sizeof(结构体)) 且 n>=2（TASK-0012 §二-1）。
+            // 逐元素拆成 n 个逻辑单元，地址按 sizeof 递增 —— 哈夫曼的 HT 就是这种。
+            if (b.count > 1 && b.type instanceof CType.Struct st) {
+                String name = structName(st);
+                int shown = Math.min(b.count, MAX_ELEM_BLOCKS);
+                for (int i = 0; i < shown; i++) {
+                    int a = b.addr + i * st.size();
+                    List<Event.CellView> cells = new ArrayList<>();
+                    expandCells(st, a, "", cells, 0);
+                    out.add(new Event.BlockView(idOf(a), a, st.size(), cells,
+                            "normal", "struct", name + "[" + i + "]"));
+                }
+                if (b.count > shown) {
+                    out.add(new Event.BlockView(idOf(b.addr + shown * st.size()),
+                            b.addr + shown * st.size(), st.size(),
+                            List.of(new Event.CellView("…", "还有 " + (b.count - shown) + " 个单元",
+                                    null, "dim", "", b.addr + shown * st.size())),
+                            "normal", "struct", name + "…"));
+                }
                 continue;
             }
             out.add(new Event.BlockView(idOf(b.addr), b.addr, b.size, cellsOf(b),
@@ -1771,10 +1819,19 @@ public final class Interpreter {
         return new Event.CellView(k, String.valueOf(v), null, "normal", extra, addr);
     }
 
+    /** 本次运行是否已经出现过 ≥2 结点的树（单结点"树"不显示，见 LogicBuilder.build）。 */
+    private boolean treeGrown = false;
+
     private String idOf(int addr) {
         Mem.Block b = mem.find(addr);
         if (b == null) {
             return null;
+        }
+        // 堆上的「结构体数组」逐元素给 id（TASK-0012 §二-1）：
+        // 否则 13 个 HTNode 会共用一个 id，树节点互相覆盖、边全成了自环。
+        if (b.count > 1 && b.type instanceof CType.Struct st && st.size() > 0
+                && (addr - b.addr) % st.size() == 0 && addr < b.end()) {
+            return blockIds.computeIfAbsent(addr, a -> "b" + Integer.toHexString(a).toUpperCase());
         }
         return blockIds.computeIfAbsent(b.addr, a -> "b" + Integer.toHexString(a).toUpperCase());
     }

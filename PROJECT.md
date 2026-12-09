@@ -473,3 +473,36 @@ UI ↔ core 之间只传 `AiRequest` / `AiResult` / `AiConfig` 三个普通对�
 - 片段（无 `main`）过不了 G3 —— 与"没有入口无法演示"一致，不是 Gate 的缺陷。
 - 交互式程序在试运行时第 21 次 `scanf` 会被判"预填数据用完"；Gate 视其为**通过**并写明原因
   （真机 stdin 会 EOF），否则所有含 `while (scanf(...)==1)` 的教材代码都会被误拦。
+
+---
+
+## 20. 哈夫曼树与视图提示（TASK-0012）
+
+### 20.1 三个问题的根因
+
+| 症状 | 根因 | 修法 |
+|---|---|---|
+| `huffman.c` 全 595 帧没有树 | ①`HT = malloc((m+1)*sizeof(HTNode))` 被当成 1 个结构体（`cells=1`）；②`lchild/rchild` 是 **int 下标**，指针型规则连不出边 | 堆上结构体数组**逐元素展开**（`Mem.Block.count`）+ **下标型树规则** |
+| `ch05-huffman` 有 `TREE=142` 帧却只有 1 个孤立结点 | 同上（json 里写了 `view: TREE`，所以"布局名对了、画的是空壳"） | 同上；并用断言钉死"假可视化" |
+| Floyd 的 `D[3][3]` 被画成图 | 裸方阵一律按邻接矩阵处理 | 加判据：**单元格被反复改写** ⇒ 距离矩阵 ⇒ `GRID` |
+
+### 20.2 关键实现点
+
+1. **`Mem.Block.count`**：`malloc` 后由强转/赋值的指针类型推断出 `n = size / sizeof(结构体)`（n ≥ 2）；
+   `snapshotBlocks()` 按 n 拆成 n 个 `BlockView`（tag = `结构体名[i]`），`idOf(addr)` 对元素地址给独立 id
+   —— 否则 13 个 HTNode 共用一个 id，树结点会互相覆盖、边全成了自环。
+2. **下标型树**在 `LogicBuilder.treeByIndex()`：根 = `parent ∈ {0,-1}` 且有孩子（多候选取下标最大），
+   BFS 用 `lchild/rchild` 下标下钻；`baseOf(Ref(Ptr(Struct)))` 要比 `asStruct` 多解一层（教材的
+   `void HuffmanCoding(HuffmanTree &HT, …)` 就是这个形状）。
+3. **距离矩阵**判据放在 `bareMatrixGraph()` 之前：`mem.writeCount(addr) >= 2` 即"这个格子被改过两次以上"。
+   `Mem` 因此新增跨帧的写计数。
+
+### 20.3 取舍记录（重要）
+
+- **没有做**"1 结点树逐帧判 NONE"：实测会让 `bitree-*`/`bst-*`/`avl`/`threaded` 丢掉 20–51% 的树帧
+  （建树过程中本来就只有 1 个结点，那是**准确**而不是假）。改为**整段断言**：某示例全程从未出现
+  ≥2 结点的树 ⇒ 判假。`ch05-huffman` 这种真问题仍被拦死（正反两向单测）。
+- **n=0 的空树帧**从"显示一个空的二叉树画布"改为 `NONE`（本帧没有可绘制的结构）。这是可见变化，
+  涉及 7 个树示例的空帧，但那些帧本来什么都没画。
+- **`prettyArgs()` 顺带修了一个真 bug**：原来把示例 json 里 `view`/`input` 也塞进启动器 args，
+  粘贴自己的代码时会继承上一个示例的视图提示（实测 Floyd 因此不出矩阵表格）。
