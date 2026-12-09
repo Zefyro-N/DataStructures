@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 Zefyro-N
+﻿# SPDX-FileCopyrightText: 2026 Zefyro-N
 # SPDX-License-Identifier: MIT
 #
 # 打包 Windows 便携版（app-image，自带 JRE，目标机无需安装 JDK）。
@@ -39,8 +39,8 @@ Write-Host '=== Step 3: jpackage 生成 app-image ===' -ForegroundColor Cyan
     --main-class 'com.dsviz.Launcher' `
     --dest $OutDir `
     --vendor 'Zefyro-N' `
-    --description 'DSViz — 数据结构虚拟实验演示平台' `
-    --win-console:$false
+    --description 'DSViz — 数据结构虚拟实验演示平台'
+# 不传 --win-console：app-image 默认就是窗口程序（带控制台的启动器会把黑窗口带出来）
 if ($LASTEXITCODE -ne 0) { throw 'jpackage 失败' }
 
 Write-Host '=== Step 4: 产物校验 ===' -ForegroundColor Cyan

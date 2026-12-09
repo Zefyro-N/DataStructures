@@ -7,7 +7,7 @@
 ---
 
 
-## 1. 现在能做什么（P3 范围）
+## 1. 现在能做什么（P4 范围）
 
 - 左侧：RichTextFX 代码编辑器（行号 / 语法高亮 / **当前执行行高亮** / 错误行标红）+ 可折叠的「预置头 / 启动器 / 程序输出」
 - 右侧三块画布（P2 新增，**已取代 P1 的事件表格**）：
@@ -74,12 +74,42 @@ D:\Environment\java\current\bin\java.exe -jar target\dist\DSViz.jar
 mvn -B javafx:run
 ```
 
-打包便携版（P1 不要求跑通，脚本已就位，P5 使用）：
+### 便携版（每轮交付都附一份，双击即用，目标机不需要装 JDK）
 
 ```powershell
+# 先保证 target\dist\DSViz.jar 是最新的，然后
 powershell -ExecutionPolicy Bypass -File .\build-portable.ps1
-# 产物：dist\DSViz\DSViz.exe（自带 JRE，目标机无需安装 JDK）
+# 产物：dist\DSViz\DSViz.exe（app-image，自带 JRE 与 JavaFX 原生库）
+# 分发用的单文件包：dist\DSViz-portable-<版本>-win64.zip
 ```
+
+脚本内置三条硬校验：`.so` 必须为 0、`.dll` 必须 ≥ 40、`DSViz.exe` 必须存在——
+出现 `.so` 说明构建环境不是 Windows 原生（WSL/Linux 打的包在 Windows 上起不来）。
+
+**当前交付的便携版**（本版实测）
+
+| 项 | 值 |
+|---|---|
+| 可执行文件 | `dist\DSViz\DSViz.exe`（0.43 MB，随包 JRE 合计约 164 MB） |
+| 单文件包 | `dist\DSViz-portable-0.1.0-win64.zip`（64.6 MB） |
+| 校验 | `.so = 0`、`.dll = 90` |
+| 启动验证 | 已用 exe 实机启动并截图（`p7-portable.png`）：窗口标题正确、396 帧、三视图正常 |
+
+命令行参数与 `java -jar` 完全一致（示例：`DSViz.exe --sample=graph-prim --frame=120`）。
+
+### 每轮交付固定流程（本仓库约定）
+
+| # | 步骤 | 命令 / 产物 |
+|---|---|---|
+| 1 | 全量构建与测试 | `mvn -B clean verify`（测试数随时间增长，全绿才算过） |
+| 2 | 打便携版 | `powershell -File .\build-portable.ps1` → `dist\DSViz\DSViz.exe` |
+| 3 | 压单文件包 | `Compress-Archive` → `dist\DSViz-portable-<版本>-win64.zip` |
+| 4 | **真实启动验证** | 用 exe 启动并截图（不是"文件存在"就算过） |
+| 5 | 更新文档 | `README.md`（能力/示例/便携版）与 `PROJECT.md`（设计与口径） |
+| 6 | git 提交 | 一条提交说明「做了什么 + 实测数字」，工作区必须干净 |
+| 7 | 汇报 | 落到 `E:\Code\AI_Chat\DataStructures\reports\` |
+
+> `dist\` 与 `target\` 都在 `.gitignore` 里：产物可重建，不进版本库。
 
 ### 环境要求
 
