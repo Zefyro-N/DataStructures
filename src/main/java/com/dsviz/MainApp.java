@@ -93,6 +93,14 @@ public class MainApp extends javafx.application.Application {
     private Label status;
     private Slider seek;
     private Label counter;
+    /** 底部 Tab 与 AI 面板（TASK-0010）。 */
+    private javafx.scene.control.TabPane bottomTabs;
+    private javafx.scene.control.Tab aiTab;
+    private com.dsviz.ui.AiPanel aiPanel;
+    private javafx.scene.control.Button aiButton;
+    private com.dsviz.core.ai.AiConfig aiConfig = com.dsviz.core.ai.AiConfig.load();
+    /** --ai-mock=<port> 起的本地 mock 服务（验收用）。 */
+    private com.dsviz.core.ai.AiMockServer aiMock;
     /** 交互输入条：引擎在等 scanf 时出现。 */
     private javafx.scene.layout.HBox inputBar;
     private Label inputPrompt;
@@ -145,12 +153,39 @@ public class MainApp extends javafx.application.Application {
         forceInteractive = getParameters().getRaw().contains("--interactive");
         pasteMode = getParameters().getRaw().contains("--paste-mode");
         for (String a : getParameters().getRaw()) {
+            if (a.startsWith("--ai-config=")) {
+                aiConfig = new com.dsviz.core.ai.AiConfig(
+                        a.substring("--ai-config=".length()), aiConfig.model, aiConfig.apiKey());
+            }
+            if (a.startsWith("--ai-model=")) {
+                aiConfig = new com.dsviz.core.ai.AiConfig(
+                        aiConfig.baseUrl, a.substring("--ai-model=".length()), aiConfig.apiKey());
+            }
+            if (a.startsWith("--ai-mock=")) {
+                try {
+                    int port = Integer.parseInt(a.substring("--ai-mock=".length()));
+                    aiMock = com.dsviz.core.ai.AiMockServer.start(port);
+                    setStatus("AI mock 已启动：http://127.0.0.1:" + aiMock.port()
+                            + "（把服务地址填这里即可）");
+                } catch (Exception ex) {
+                    setStatus("AI mock 启动失败：" + ex.getMessage());
+                }
+            }
+        }
+        for (String a : getParameters().getRaw()) {
             if (a.startsWith("--view=")) {
                 String v = a.substring("--view=".length());
                 int colon = v.indexOf(':');
                 forcedView = colon < 0 ? v : v.substring(0, colon);
                 forcedRoot = colon < 0 ? null : v.substring(colon + 1);
             }
+        }
+        // 参数解析可能改了 AI 配置，但面板早在 buildBottom 时就建好了 —— 这里同步一次
+        if (aiPanel != null) {
+            aiPanel.setConfig(aiConfig);
+        }
+        if (aiButton != null) {
+            aiButton.setText(aiConfig.configured() ? "问 AI" : "未配置模型");
         }
         // --sample=bitree-inorder 之类的参数：方便截图取证 / 批量验证
         for (String a : getParameters().getRaw()) {
@@ -176,6 +211,18 @@ public class MainApp extends javafx.application.Application {
             }
             if (getParameters().getRaw().contains("--dump")) {
                 waitForFramesThen(this::dumpLayout);
+            }
+            if (getParameters().getRaw().contains("--ai-dump")) {
+                dumpAiRequest();
+            }
+            for (String a : getParameters().getRaw()) {
+                if (a.startsWith("--ai-ask")) {
+                    String q = a.contains("=") ? a.substring("--ai-ask=".length()) : "";
+                    Platform.runLater(() -> triggerAiAsk(q));
+                }
+                if (a.equals("--ai-settings")) {
+                    Platform.runLater(this::openAiSettings);
+                }
             }
             if (getParameters().getRaw().contains("--freeze-probe")) {
                 Platform.runLater(this::runFreezeProbe);
@@ -233,6 +280,13 @@ public class MainApp extends javafx.application.Application {
         Button parse = new Button("解析并列出函数");
         parse.setOnAction(e -> parseOnly());
 
+        // 问 AI：未配置时灰显「未配置模型」，点击直接弹设置（TASK-0010 §四-4 未配置入口）
+        aiButton = new Button(aiConfig.configured() ? "问 AI" : "未配置模型");
+        aiButton.setDisable(false);
+        aiButton.setOnAction(e -> askAi());
+        aiButton.setTooltip(new javafx.scene.control.Tooltip(
+                "把当前报错交给 AI 解释（只解释、不改代码）"));
+
         injectHeader = new CheckBox("注入教材预置头");
         injectHeader.setSelected(true);
         injectHeader.setOnAction(e -> syncPreambleView());
@@ -240,7 +294,7 @@ public class MainApp extends javafx.application.Application {
         strictBounds = new CheckBox("严格模式（越界读也中止）");
         perfLog = new CheckBox("渲染耗时日志");
 
-        ToolBar bar = new ToolBar(sampleBox, run, parse,
+        ToolBar bar = new ToolBar(sampleBox, run, parse, aiButton,
                 new javafx.scene.control.Separator(Orientation.VERTICAL),
                 injectHeader, strictBounds, perfLog);
         bar.getStyleClass().add("toolbar");
@@ -263,8 +317,21 @@ public class MainApp extends javafx.application.Application {
         TitledPane launcher = new TitledPane("启动器（代码里没有 main 时用）", buildLauncher());
         launcher.setExpanded(false);
 
-        TitledPane output = new TitledPane("程序输出", outputPane());
+        aiPanel = new com.dsviz.ui.AiPanel();
+        aiPanel.setConfig(aiConfig);
+        aiPanel.setOnOpenSettings(this::openAiSettings);
+
+        bottomTabs = new javafx.scene.control.TabPane();
+        javafx.scene.control.Tab outTab = new javafx.scene.control.Tab("输出", outputPane());
+        aiTab = new javafx.scene.control.Tab("AI 助手", aiPanel);
+        bottomTabs.getTabs().addAll(outTab, aiTab);
+        bottomTabs.setTabClosingPolicy(javafx.scene.control.TabPane.TabClosingPolicy.UNAVAILABLE);
+        bottomTabs.setPrefHeight(178);
+        bottomTabs.setMinHeight(120);
+
+        TitledPane output = new TitledPane("程序输出", bottomTabs);
         output.setExpanded(true);
+        output.setText("程序输出 / AI 助手");
         output.setId("outputPane");
 
         VBox leftTop = new VBox(preamble, launcher);
@@ -708,6 +775,94 @@ public class MainApp extends javafx.application.Application {
         setStatus("运行中 / 等待输入…（已执行 " + frames.size() + " 帧）");
     }
 
+    /**
+     * {@code --ai-dump}：把<b>将要发送的请求 JSON 原文</b>写到 {@code target/ai-request.json}，
+     * <b>不发送</b>，然后退出（TASK-0010 §四-6，验收用：没有 key 也能看提示词全文）。
+     */
+    private void dumpAiRequest() {
+        String code = editor.getText();
+        String err = "第 1 行第 26 列：这里应该是一个表达式，读到的是 '{'\n"
+                + "提示：常见原因：缺少运算符、多了逗号、或上一行没写完。";
+        com.dsviz.core.ai.AiConfig probe = aiConfig.configured()
+                ? aiConfig : new com.dsviz.core.ai.AiConfig(
+                        aiConfig.root().isBlank() ? "https://example.com" : aiConfig.root(),
+                        aiConfig.model.isBlank() ? "example-model" : aiConfig.model, "placeholder");
+        String json = new com.dsviz.core.ai.AiClient(probe)
+                .requestJson(com.dsviz.core.ai.AiRequest.ofError(code, err, 1, 26));
+        try {
+            java.nio.file.Path out = java.nio.file.Path.of("target", "ai-request.json");
+            java.nio.file.Files.createDirectories(out.getParent());
+            java.nio.file.Files.writeString(out, json, java.nio.charset.StandardCharsets.UTF_8);
+            setStatus("已写出 " + out.toAbsolutePath() + "（未发送）");
+            System.out.println("[ai-dump] " + out.toAbsolutePath() + " bytes=" + json.length());
+        } catch (java.io.IOException e) {
+            setStatus("写 ai-request.json 失败：" + e.getMessage());
+        }
+        javafx.application.Platform.runLater(() -> {
+            javafx.application.Platform.exit();
+            System.exit(0);
+        });
+    }
+
+    /**
+     * {@code --ai-ask}：启动后自动把一条示例报错喂给 AI 并切换到底部 AI Tab。
+     *
+     * <p>只用于截图取证（TASK-0010 §四-6 的诊断族）；正常使用是点「问 AI」。
+     */
+    private void triggerAiAsk(String question) {
+        if (editor.getText().isBlank()) {
+            loadSample(SAMPLES.get(0));
+        }
+        if (aiPanel != null) {
+            aiPanel.setCode(editor.getText());
+            aiPanel.setError("第 1 行第 31 列：数组长度必须是整型常量表达式\n"
+                    + "提示：本工具不支持变长数组（VLA）；教材里的数组长度都是常量。", 1, 31);
+        }
+        if (bottomTabs != null && aiTab != null) {
+            bottomTabs.getSelectionModel().select(aiTab);
+        }
+        if (aiPanel != null) {
+            aiPanel.askForTest(question);
+        }
+    }
+
+    /** 点「问 AI」：未配置就弹设置；已配置就切到 AI Tab 并带上当前报错。 */
+    private void askAi() {
+        if (!aiConfig.configured()) {
+            openAiSettings();
+            if (!aiConfig.configured()) {
+                return;
+            }
+        }
+        if (bottomTabs != null && aiTab != null) {
+            bottomTabs.getSelectionModel().select(aiTab);
+        }
+        if (aiPanel != null) {
+            aiPanel.setCode(editor.getText());
+            aiPanel.refresh();
+        }
+    }
+
+    /** 打开 AI 设置对话框（确定后写盘只存地址与模型名，key 仅在内存）。 */
+    private void openAiSettings() {
+        var got = com.dsviz.ui.AiSettingsDialog.show(getWindow(), aiConfig);
+        if (got != null) {
+            aiConfig = got;
+            if (aiPanel != null) {
+                aiPanel.setConfig(aiConfig);
+            }
+            if (aiButton != null) {
+                aiButton.setText("问 AI");
+            }
+            setStatus("AI 已配置：" + aiConfig.host() + " · " + aiConfig.model);
+        }
+    }
+
+    private javafx.stage.Window getWindow() {
+        return editor == null || editor.node().getScene() == null
+                ? null : editor.node().getScene().getWindow();
+    }
+
     /** 显示输入条（在 FX 线程调用）。 */
     private void showInputBar(String prompt) {
         inputPrompt.setText(prompt);
@@ -748,6 +903,10 @@ public class MainApp extends javafx.application.Application {
     }
 
     private void showError(DsvizError e) {
+        if (aiPanel != null) {
+            aiPanel.setCode(editor.getText());
+            aiPanel.setError(e.format(), e.line(), e.col());
+        }
         editor.markErrorLine(e.line());
         noteText.setText(e.format());
         noteText.getStyleClass().add("note-error");

@@ -402,3 +402,37 @@ GRID 之前**接住它，四条判据缺一不可：
 复用 `Edge.state`：`closedge[k].lowcost == 0` ⇒ 顶点 k 已并入生成树，它那条边 `done`；
 候选里 `lowcost` 最小的那条 ⇒ `active`。`closedge` 还没初始化完（全是 0）时一律 `normal`，
 避免把初始化阶段误读成「全部已并入」。
+
+---
+
+## 18. AI 助手（TASK-0010，P6-a）
+
+### 18.1 分层（Owner 之后要重做 UI，这条是给他省事的）
+
+| 层 | 职责 | 硬约束 |
+|---|---|---|
+| `core/ai/*` | 配置、HTTP、提示词、错误分类 | **零 `javafx` import**；不打日志、不读 UI 状态 |
+| `ui/AiPanel`、`ui/AiSettingsDialog` | 收集输入、显示结果、转发事件 | **不拼提示词、不解析模型 JSON、不判定能不能跑** |
+
+UI ↔ core 之间只传 `AiRequest` / `AiResult` / `AiConfig` 三个普通对象。
+
+### 18.2 密钥策略
+
+- 来源：面板输入（进程内存）> 环境变量 `DSVIZ_AI_KEY`
+- **绝不落盘**：`AiConfig.save()` 的签名里没有 key 参数（从类型上杜绝），只写 `baseUrl` 与 `model`
+- 日志/异常里只出现打码形式
+
+### 18.3 错误分类
+
+`DNS / TIMEOUT / UNAUTHORIZED / NOT_FOUND / RATE_LIMIT / SERVER / BAD_RESPONSE / CANCELLED / OTHER`，
+每类一句人话 + 一句改法。网络错误与 5xx/429 **自动重试一次**；4xx 不重试。
+
+### 18.4 两个工程细节（踩过才知道）
+
+1. **`x-opencode-session` 头**：部分网关（实测 opencode.ai/zen）要求会话头，否则返回
+   `400 MissingSessionID`。客户端统一附一个随机 UUID，对普通服务商无害。
+2. **reasoning 吃掉 max_tokens**：带推理的模型会把预算全用在 `reasoning_content` 上、`content` 返回空串
+   （实测 deepseek-v4.1-flash 在 800 时 content 长度 0、reasoning 2907）。因此 explain 的预算放到 8000，
+   仍为空则自动升到 16000 重试一次；报错文案会点明"模型把 token 全用在推理上"。
+3. **IPv4 偏好**：本机实测 JDK 会先试 IPv6 卡到超时（curl 却正常），`Launcher` 里默认设
+   `java.net.preferIPv4Stack=true`；设 `DSVIZ_AI_NO_IPV4=1` 可关闭。

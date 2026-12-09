@@ -19,6 +19,15 @@ import javafx.application.Application;
  */
 public final class Launcher {
 
+    static {
+        // 实测：某些网络下 JDK 会先走 IPv6 并卡到超时（curl 却正常）。
+        // AI 请求是唯一的外网访问，明确偏好 IPv4 更稳；设 DSVIZ_AI_NO_IPV4=1 可关闭这一行为。
+        if (System.getenv("DSVIZ_AI_NO_IPV4") == null
+                && System.getProperty("java.net.preferIPv4Stack") == null) {
+            System.setProperty("java.net.preferIPv4Stack", "true");
+        }
+    }
+
     private Launcher() {
     }
 
