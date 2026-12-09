@@ -22,7 +22,8 @@ final class Builtins {
             "printf", "malloc", "free",
             "scanf", "rand", "srand", "time",
             "strlen", "strcpy", "strcmp", "strcat", "memset",
-            "getchar", "putchar");
+            "getchar", "putchar",
+            "isdigit", "isalpha", "isspace", "isupper", "islower", "toupper", "tolower");
 
     static boolean isName(String name) {
         return NAMES.contains(name);
@@ -42,6 +43,13 @@ final class Builtins {
             case "strcmp" -> interp.doStrcmp(c);
             case "strcat" -> interp.doStrcat(c);
             case "memset" -> interp.doMemset(c);
+            case "isdigit" -> interp.doCtype(c, "isdigit");
+            case "isalpha" -> interp.doCtype(c, "isalpha");
+            case "isspace" -> interp.doCtype(c, "isspace");
+            case "isupper" -> interp.doCtype(c, "isupper");
+            case "islower" -> interp.doCtype(c, "islower");
+            case "toupper" -> interp.doCtype(c, "toupper");
+            case "tolower" -> interp.doCtype(c, "tolower");
             case "getchar" -> interp.doGetchar(c);
             case "putchar" -> interp.doPutchar(c);
             default -> throw new IllegalStateException("未知内建函数 " + name);

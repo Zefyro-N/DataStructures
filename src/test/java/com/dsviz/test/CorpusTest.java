@@ -49,6 +49,37 @@ class CorpusTest {
             {"ch06-bfs.c", InputVerdict.Tier.READY},
             {"ch07-bst.c", InputVerdict.Tier.READY},
             {"ch08-heapsort.c", InputVerdict.Tier.READY},
+            // ---- TASK-0009 新增 30 份（第 2–8 章 + 综合） ----
+            {"ch02-seqlist-ops.c", InputVerdict.Tier.READY},
+            {"ch02-head-insert.c", InputVerdict.Tier.READY},
+            {"ch02-dlist-insert.c", InputVerdict.Tier.READY},
+            {"ch02-merge-list.c", InputVerdict.Tier.READY},
+            {"ch02-josephus.c", InputVerdict.Tier.READY},
+            {"ch03-postfix.c", InputVerdict.Tier.READY},
+            {"ch03-pascal-queue.c", InputVerdict.Tier.READY},
+            {"ch03-deque.c", InputVerdict.Tier.READY},
+            {"ch05-inorder-nr.c", InputVerdict.Tier.READY},
+            {"ch05-postorder-nr.c", InputVerdict.Tier.READY},
+            {"ch05-count-leaves.c", InputVerdict.Tier.READY},
+            {"ch05-swap-tree.c", InputVerdict.Tier.READY},
+            {"ch05-thread-tree.c", InputVerdict.Tier.READY},
+            {"ch05-tree-width.c", InputVerdict.Tier.READY},
+            {"ch05-leftchild-rightsibling.c", InputVerdict.Tier.READY},
+            {"ch06-dfs.c", InputVerdict.Tier.READY},
+            {"ch06-topo.c", InputVerdict.Tier.READY},
+            {"ch06-prim.c", InputVerdict.Tier.READY},
+            {"ch06-dijkstra.c", InputVerdict.Tier.READY},
+            {"ch06-floyd.c", InputVerdict.Tier.READY},
+            {"ch06-union-find-cycle.c", InputVerdict.Tier.READY},
+            {"ch07-hash-probe.c", InputVerdict.Tier.READY},
+            {"ch07-seq-search-sentinel.c", InputVerdict.Tier.READY},
+            {"ch07-avl-text.c", InputVerdict.Tier.READY},
+            {"ch08-select-sort.c", InputVerdict.Tier.READY},
+            {"ch08-bininsert-sort.c", InputVerdict.Tier.READY},
+            {"ch08-radix-text.c", InputVerdict.Tier.READY},
+            {"ch08-bubble-opt.c", InputVerdict.Tier.READY},
+            {"ch08-loser-tree-text.c", InputVerdict.Tier.READY},
+            {"misc-knapsack.c", InputVerdict.Tier.READY},
     };
 
     static String load(String name) {
@@ -61,7 +92,7 @@ class CorpusTest {
     }
 
     @Test
-    @DisplayName("16 份语料判定准确率 100%（档位与期望一一对应）")
+    @DisplayName("46 份语料判定准确率 100%（档位与期望一一对应）")
     void tiersAreCorrect() {
         StringBuilder report = new StringBuilder();
         int ok = 0;
@@ -74,16 +105,28 @@ class CorpusTest {
             assertEquals(expect, v.tier(), name + " 档位判错：\n" + InputVerdict.describe(v));
             ok++;
         }
-        assertEquals(16, ok, "语料份数必须是 16");
+        assertEquals(46, ok, "语料份数必须是 46");
     }
 
     @Test
-    @DisplayName("①档 13 份必须真跑完（无错误、帧数 > 0、stdout 非空）")
+    @DisplayName("①档 43 份必须真跑完（无错误、帧数 > 0、stdout 非空）")
     void readyTierActuallyRuns() {
         // TASK-0008 新增的 9 份：第 2–8 章，全部无输入、直接跑完
         for (String n : new String[]{"ch02-linklist-delete", "ch03-bracket-stack",
                 "ch03-circular-queue", "ch04-kmp", "ch05-bitree", "ch05-huffman",
                 "ch06-bfs", "ch07-bst", "ch08-heapsort"}) {
+            assertRuns(n + ".c", List.of());
+        }
+        // TASK-0009 新增 30 份（都是无输入、直接跑完）
+        for (String n : new String[]{"ch02-seqlist-ops", "ch02-head-insert", "ch02-dlist-insert",
+                "ch02-merge-list", "ch02-josephus", "ch03-postfix", "ch03-pascal-queue",
+                "ch03-deque", "ch05-inorder-nr", "ch05-postorder-nr", "ch05-count-leaves",
+                "ch05-swap-tree", "ch05-thread-tree", "ch05-tree-width",
+                "ch05-leftchild-rightsibling", "ch06-dfs", "ch06-topo", "ch06-prim",
+                "ch06-dijkstra", "ch06-floyd", "ch06-union-find-cycle", "ch07-hash-probe",
+                "ch07-seq-search-sentinel", "ch07-avl-text", "ch08-select-sort",
+                "ch08-bininsert-sort", "ch08-radix-text", "ch08-bubble-opt",
+                "ch08-loser-tree-text", "misc-knapsack"}) {
             assertRuns(n + ".c", List.of());
         }
         // 输入：ex3 一棵树、ex4 5 点 4 边、ex5 与样板示例用菜单 1 + 关键字 42

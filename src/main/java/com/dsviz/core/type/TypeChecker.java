@@ -70,7 +70,8 @@ public final class TypeChecker {
             "printf", "malloc", "free", "sizeof",
             "scanf", "rand", "srand", "time",
             "strlen", "strcpy", "strcmp", "strcat", "memset",
-            "getchar", "putchar");
+            "getchar", "putchar",
+            "isdigit", "isalpha", "isspace", "isupper", "islower", "toupper", "tolower");
     /**
      * 永久不支持、且要给出准确原因的库函数。
      *
@@ -275,6 +276,30 @@ public final class TypeChecker {
     /** 花括号初始化：逐元素（或逐字段）检查与目标类型是否相容。 */
     private void checkInitList(CType target, Ast.InitList il, String where) {
         if (target instanceof CType.Arr a) {
+            // C 语义：如果第一项是标量，后面都按"最内层元素"依次填补（int dp[4][6] = {0};）
+            boolean flatten = !il.items.isEmpty() && !(il.items.get(0) instanceof Ast.InitList);
+            if (flatten) {
+                CType et = a;
+                while (et instanceof CType.Arr inner) {
+                    et = inner.elem;
+                }
+                CType leaf = et;
+                int leafSize = Math.max(1, leaf.size());
+                int total = Math.max(1, target.size() / leafSize);
+                if (il.items.size() > total) {
+                    throw DsvizError.compile(il.line, il.col,
+                            where + " 的初始化列表有 " + il.items.size() + " 项，超过数组长度（元素总数）" + total,
+                            "删掉多余项，或把数组写大一点。");
+                }
+                for (Ast.Expr it : il.items) {
+                    if (it instanceof Ast.InitList sub) {
+                        checkInitList(leaf, sub, where);
+                    } else {
+                        requireAssignable(leaf, typeOf(it), it, where + " 的元素初始值类型不符");
+                    }
+                }
+                return;
+            }
             if (il.items.size() > a.len) {
                 throw DsvizError.compile(il.line, il.col,
                         where + " 的初始化列表有 " + il.items.size() + " 项，超过数组长度 " + a.len,

@@ -39,7 +39,7 @@ class SampleBatchTest {
             "sort-select", "sort-heap", "sort-merge",
             "sort-demo-interactive", "getchar-echo",
             "graph-prim", "graph-kruskal", "graph-dijkstra", "graph-floyd",
-            "graph-topo", "graph-topo-cycle", "graph-critical", "ch05-huffman");
+            "graph-topo", "graph-topo-cycle", "graph-critical", "ch05-huffman", "ch06-dfs", "ch06-dijkstra");
 
     static Stream<String> samples() {
         return SAMPLES.stream();

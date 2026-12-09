@@ -116,6 +116,13 @@ public final class LogicBuilder {
                 }
             }
         }
+        // 裸二维邻接矩阵（学生最常写的 int g[N][N]）→ 出图（TASK-0009 §二-1）
+        if (hint == null) {
+            Event.Logic bare = bareMatrixGraph();
+            if (bare != null) {
+                return bare;
+            }
+        }
         if (hint == Event.Layout.GRID) {
             // 先看 root 指定的是不是二维数组（Dijkstra 的 dist 表 / Floyd 的 D 矩阵都靠它）
             if (root != null) {
@@ -799,8 +806,11 @@ public final class LogicBuilder {
                     continue;                        // 无向图：只画一次
                 }
                 String label = !weighted ? "" : String.valueOf(w[i][j]);
-                edges.add(new Event.Edge("v" + i, "v" + j, "graph", label,
-                        dijkstraEdgeState(i, j, n)));
+                // 边状态：有 closedge 的是 Prim，有 dist/path 的是 Dijkstra，都没有就 normal
+                String est = lookup("closedge") != null
+                        ? primEdgeState(i, j, w, 0)
+                        : dijkstraEdgeState(i, j, n);
+                edges.add(new Event.Edge("v" + i, "v" + j, "graph", label, est));
             }
         }
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
@@ -1210,6 +1220,229 @@ public final class LogicBuilder {
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
                 "逻辑结构：图（" + (directed ? "有向" : "无向") + "，边集数组，" + n + " 个顶点，"
                         + edges.size() + " 条边）");
+    }
+
+    /** 裸邻接矩阵最多多少个顶点出图（再大就挤成一团，仍画表格）。 */
+    private static final int BARE_MATRIX_MAX = 12;
+
+    /**
+     * 裸二维邻接矩阵 {@code int g[N][N]} → 图（TASK-0009 §二-1）。
+     *
+     * <p>判定四条缺一不可：① 二维 int 数组；② 方阵且 n ≥ 2；③ 对角线全 0（邻接矩阵的定义）；
+     * ④ 非对角非 0 的比例 ≥ 1/3（避免把"全 0 初始化"当图）。n > 12 不出图（仍走表格）。
+     *
+     * <p><b>哨兵值</b>：学生常用 999/9999 表示"不可达"。若最大值 ≥ 10× 次大值、且出现在
+     * 至少 1/4 的非对角单元里，就把它当"无边"而非权重——否则整张图会变成人人相连的 999 边。
+     *
+     * <p>矩阵对称 ⇒ 无向（只画一次）；非对称 ⇒ 有向（保留方向）。
+     */
+    private Event.Logic bareMatrixGraph() {
+        for (Map.Entry<String, LValue> e : arrays.entrySet()) {
+            LValue lv = e.getValue();
+            if (!(lv.type() instanceof CType.Arr rows) || !(rows.elem instanceof CType.Arr cols)
+                    || cols.elem != CType.INT) {
+                continue;
+            }
+            int n = rows.len;
+            int m = cols.len;
+            if (n != m || n < 2) {
+                continue;                            // 非方阵不算邻接矩阵
+            }
+            if (n > BARE_MATRIX_MAX) {
+                continue;                            // 太大仍走 GRID
+            }
+            int base = lv.addr();
+            int stride = m;
+            int[][] g = new int[n][n];
+            boolean diagZero = true;
+            int nonZero = 0;
+            int offDiag = 0;
+            for (int i = 0; i < n; i++) {
+                for (int j = 0; j < n; j++) {
+                    g[i][j] = mem.readInt(base + (i * stride + j) * 4);
+                    if (i == j) {
+                        if (g[i][j] != 0) {
+                            diagZero = false;
+                        }
+                    } else {
+                        offDiag++;
+                        if (g[i][j] != 0) {
+                            nonZero++;
+                        }
+                    }
+                }
+            }
+            if (!diagZero || offDiag == 0 || nonZero * 3 < offDiag) {
+                continue;                            // 对角非 0 / 非 0 太少：不是邻接矩阵
+            }
+            int sentinel = sentinelValue(g, n);
+            boolean symmetric = true;
+            for (int i = 0; i < n && symmetric; i++) {
+                for (int j = 0; j < n; j++) {
+                    if (isEdgeVal(g[i][j], sentinel) != isEdgeVal(g[j][i], sentinel)) {
+                        symmetric = false;
+                        break;
+                    }
+                }
+            }
+            boolean directed = !symmetric;
+            boolean weighted = false;
+            for (int i = 0; i < n; i++) {
+                for (int j = 0; j < n; j++) {
+                    if (i != j && isEdgeVal(g[i][j], sentinel) && g[i][j] != 1) {
+                        weighted = true;
+                    }
+                }
+            }
+            List<Event.Node> nodes = new ArrayList<>();
+            boolean[] visited = visitedFlags(n);
+            int[] comp = components(n);
+            int touchedV = touchedVertex();
+            for (int i = 0; i < n; i++) {
+                String state = "normal";
+                if (visited[i]) {
+                    state = "done";
+                } else if (comp != null) {
+                    if (i == touchedV) {
+                        state = "active";
+                    } else if (setSize(comp, comp[i]) > 1) {
+                        state = "done";
+                    }
+                }
+                nodes.add(new Event.Node("v" + i, String.valueOf(i), "[" + i + "]", state));
+            }
+            List<Event.Edge> edges = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                for (int j = 0; j < n; j++) {
+                    if (i == j || !isEdgeVal(g[i][j], sentinel)) {
+                        continue;
+                    }
+                    if (!directed && j < i) {
+                        continue;
+                    }
+                    String label = weighted ? String.valueOf(g[i][j]) : "";
+                    edges.add(new Event.Edge("v" + i, "v" + j, "graph", label,
+                            primEdgeState(i, j, g, sentinel)));
+                }
+            }
+            String note = sentinel != 0 ? "，已忽略哨兵值 " + sentinel : "";
+            return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
+                    "逻辑结构：图（" + (directed ? "有向" : "无向") + "，裸邻接矩阵 "
+                            + e.getKey() + "[" + n + "][" + n + "]，" + edges.size()
+                            + " 条边" + note + "）");
+        }
+        return null;
+    }
+
+    /** 该值算不算"有边"：非 0 且不是哨兵。 */
+    private static boolean isEdgeVal(int v, int sentinel) {
+        return v != 0 && v != sentinel;
+    }
+
+    /**
+     * 猜"不可达"哨兵：最大值 ≥ 10× 次大值，且出现在至少 1/4 的非对角单元里。
+     * 常见写法 999 / 9999 / 32767 都能命中；0/1 或 2/3/5 这种正常权值不会命中。
+     */
+    private static int sentinelValue(int[][] g, int n) {
+        int max = 0;
+        int second = 0;
+        int maxCount = 0;
+        int offDiag = 0;
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (i == j) {
+                    continue;
+                }
+                offDiag++;
+                int v = g[i][j];
+                if (v > max) {
+                    second = max;
+                    max = v;
+                } else if (v > second && v < max) {
+                    second = v;
+                }
+                if (v == max) {
+                    maxCount++;
+                }
+            }
+        }
+        // 重新数一遍 max 的出现次数（上面的计数在 max 变化时不准）
+        // 注意：1 绝不能当哨兵 —— 0/1 邻接矩阵里的 1 就是"有边"
+        if (max <= 1 || offDiag == 0) {
+            return 0;
+        }
+        int count = 0;
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (i != j && g[i][j] == max) {
+                    count++;
+                }
+            }
+        }
+        boolean bigGap = second == 0 || max >= 10L * second;
+        boolean frequent = count * 4 >= offDiag;
+        return bigGap && frequent ? max : 0;
+    }
+
+    /**
+     * Prim 的边状态：从 {@code closedge[]}（{@code {adjvex, lowcost}}）推导。
+     *
+     * <ul>
+     *   <li>{@code lowcost == 0} 的顶点已并入生成树 ⇒ 它那条边 {@code done}</li>
+     *   <li>候选里 {@code lowcost} 最小的那条 ⇒ {@code active}（下一步就要选它）</li>
+     * </ul>
+     */
+    private String primEdgeState(int i, int j, int[][] g, int sentinel) {
+        LValue cd = lookup("closedge");
+        if (cd == null || !(cd.type() instanceof CType.Arr arr) || !(arr.elem instanceof CType.Struct st)) {
+            return "normal";
+        }
+        FieldInfo adjF = st.def.fields.get("adjvex");
+        FieldInfo lowF = st.def.fields.get("lowcost");
+        if (adjF == null || lowF == null) {
+            return "normal";
+        }
+        int base = cd.addr();
+        int es = Math.max(1, arr.elem.size());
+        int n = Math.min(arr.len, g.length);
+        int bestJ = -1;
+        int bestLow = Integer.MAX_VALUE;
+        boolean hasCandidate = false;
+        for (int k = 0; k < n; k++) {
+            int lowProbe = mem.readInt(base + k * es + lowF.offset);
+            if (lowProbe > 0) {
+                hasCandidate = true;
+            }
+        }
+        if (!hasCandidate) {
+            return "normal";               // closedge 还没初始化完：这时候的 0 不代表"已并入"
+        }
+        for (int k = 0; k < n; k++) {
+            int low = mem.readInt(base + k * es + lowF.offset);
+            int adj = st.def.fields.get("adjvex").type == CType.CHAR
+                    ? mem.readByte(base + k * es + adjF.offset) & 0xFF
+                    : mem.readInt(base + k * es + adjF.offset);
+            if (low == 0) {
+                // 已并入：adjvex 那一列字符 'A'+v 对应的下标
+                int from = (st.def.fields.get("adjvex").type == CType.CHAR ? adj - 'A' : adj);
+                if ((from == i && k == j) || (from == j && k == i)) {
+                    return "done";
+                }
+            } else if (low > 0 && low < bestLow) {
+                bestLow = low;
+                bestJ = k;
+            }
+        }
+        if (bestJ >= 0) {
+            int adj = st.def.fields.get("adjvex").type == CType.CHAR
+                    ? mem.readByte(base + bestJ * es + adjF.offset) & 0xFF
+                    : mem.readInt(base + bestJ * es + adjF.offset);
+            int from = st.def.fields.get("adjvex").type == CType.CHAR ? adj - 'A' : adj;
+            if ((from == i && bestJ == j) || (from == j && bestJ == i)) {
+                return "active";
+            }
+        }
+        return "normal";
     }
 
     // ============================ 二维表格 ============================

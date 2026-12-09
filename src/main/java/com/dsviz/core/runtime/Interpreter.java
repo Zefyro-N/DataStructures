@@ -440,6 +440,26 @@ public final class Interpreter {
     private void writeInitList(CType t, int addr, Ast.InitList il) {
         if (t instanceof CType.Arr a) {
             int es = Math.max(1, a.elem.size());
+            // C 语义：标量项在"最内层元素"上依次填补。
+            // 于是 int dp[4][6] = {0}; 会把 24 个 int 全填 0（第一个 0，其余按规则补 0），
+            // int m[2][3] = {{1}}; 也等价于 m[0][0]=1、其余 0。
+            boolean flatten = !il.items.isEmpty() && !(il.items.get(0) instanceof Ast.InitList);
+            if (flatten) {
+                List<CType> chain = new ArrayList<>();
+                CType et = a;
+                while (et instanceof CType.Arr inner) {
+                    chain.add(inner.elem);
+                    et = inner.elem;
+                }
+                CType leaf = et;
+                int leafSize = Math.max(1, leaf.size());
+                int total = Math.max(1, t.size() / leafSize);
+                for (int i = 0; i < il.items.size() && i < total; i++) {
+                    new LValue.Cell(mem, addr + i * leafSize, leaf)
+                            .set(coerce(eval(il.items.get(i)), leaf));
+                }
+                return;
+            }
             for (int i = 0; i < il.items.size() && i < a.len; i++) {
                 Ast.Expr it = il.items.get(i);
                 int at = addr + i * es;
@@ -1275,6 +1295,30 @@ public final class Interpreter {
         int ch = c.args.isEmpty() ? 0 : eval(c.args.get(0)).asInt();
         appendOutput(String.valueOf((char) ch));
         return Value.ofChar(ch);
+    }
+
+    /**
+     * {@code ctype.h} 的七个判断/转换函数（TASK-0009 §二-2）。
+     *
+     * <p>按 ASCII 语义实现，与 C 一致：判断类返回 1/0，{@code toupper/tolower} 返回字符值。
+     * 参数按 {@code char} 的有符号值取（与 C 里 {@code (char)} 提升一致）。
+     */
+    Value doCtype(Ast.Call c, String fn) {
+        if (c.args.isEmpty()) {
+            throw DsvizError.compile(c.line, c.col, fn + " 缺少参数", null);
+        }
+        int ch = eval(c.args.get(0)).asInt() & 0xFF;
+        return switch (fn) {
+            case "isdigit" -> Value.ofInt(ch >= '0' && ch <= '9' ? 1 : 0);
+            case "isalpha" -> Value.ofInt((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ? 1 : 0);
+            case "isspace" -> Value.ofInt(ch == ' ' || ch == '\t' || ch == '\n'
+                    || ch == '\r' || ch == '\f' || ch == 0x0B ? 1 : 0);
+            case "isupper" -> Value.ofInt(ch >= 'A' && ch <= 'Z' ? 1 : 0);
+            case "islower" -> Value.ofInt(ch >= 'a' && ch <= 'z' ? 1 : 0);
+            case "toupper" -> Value.ofInt(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
+            case "tolower" -> Value.ofInt(ch >= 'A' && ch <= 'Z' ? ch + 32 : ch);
+            default -> throw DsvizError.compile(c.line, c.col, "未知的 ctype 函数 " + fn, null);
+        };
     }
 
     /** 给需要地址的实参（数组名 → 基址）。 */

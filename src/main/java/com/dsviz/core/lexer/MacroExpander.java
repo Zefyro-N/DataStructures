@@ -28,7 +28,8 @@ import java.util.Set;
 public final class MacroExpander {
 
     private static final Set<String> WHITELIST_HEADERS = Set.of(
-            "stdio.h", "stdlib.h", "string.h", "math.h", "stddef.h", "stdbool.h", "time.h");
+            "stdio.h", "stdlib.h", "string.h", "math.h", "stddef.h", "stdbool.h", "time.h",
+            "ctype.h");
 
     private MacroExpander() {
     }
