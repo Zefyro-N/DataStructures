@@ -87,7 +87,8 @@ public record Event(int seq, int line, int col, Kind kind,
     public record StatView(String k, String v) {
     }
 
-    /** 给人看的单行摘要（事件调试面板用，P2 由四视图取代）。 */    public String summary() {
+    /** 给人看的单行摘要（事件调试面板用，P2 由四视图取代）。 */
+    public String summary() {
         StringBuilder sb = new StringBuilder();
         sb.append('#').append(seq)
                 .append(" L").append(line).append(':').append(col)

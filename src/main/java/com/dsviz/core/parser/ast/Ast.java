@@ -316,6 +316,23 @@ public final class Ast {
         }
     }
 
+    /**
+     * 逗号表达式 {@code a, b}（教材的 for 头常用，例如
+     * {@code for (p = HT + 1, i = 1; i <= n; ++i, ++p)}）。
+     *
+     * <p>求值顺序从左到右，结果取右边的值。
+     */
+    public static final class Comma extends Expr {
+        public final Expr left;
+        public final Expr right;
+
+        public Comma(int line, int col, Expr left, Expr right) {
+            super(line, col);
+            this.left = left;
+            this.right = right;
+        }
+    }
+
     public static final class Assign extends Expr {
         public final String op; // = += -= *= /= %=
         public final Expr target;

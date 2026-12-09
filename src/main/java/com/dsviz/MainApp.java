@@ -57,15 +57,17 @@ public class MainApp extends javafx.application.Application {
     public static final String APP_TITLE = "DSViz — 数据结构虚拟实验演示平台";
 
     private static final List<String> SAMPLES = List.of(
-            "seqlist-insert", "seqlist-delete", "singly-build", "singly-insert", "singly-delete",
+            "seqlist-insert", "seqlist-delete", "singly-build", "singly-build-head",
+            "singly-insert", "singly-delete",
             "circular", "double-insert", "static-list",
             "seqstack", "cirqueue", "linkqueue",
-            "matrix2d", "symmatrix", "sparse",
+            "matrix2d", "symmatrix", "sparse", "sparse-transpose",
             "bitree-preorder", "bitree-inorder", "bitree-postorder", "bitree-level",
-            "threaded", "trilist", "seqtree", "huffman",
+            "bitree-visit", "threaded", "trilist", "seqtree", "huffman",
             "mgraph-dfs", "mgraph-bfs", "algraph-dfs", "algraph-bfs");
 
     private final Player player = new Player();
+    private int pendingFrame = 0;   // --frame=N 指定的目标帧（结果回来后再跳）
     private final Timeline ticker = new Timeline();
 
     private EditorPane editor;
@@ -136,7 +138,23 @@ public class MainApp extends javafx.application.Application {
             if (getParameters().getRaw().contains("--freeze-probe")) {
                 Platform.runLater(this::runFreezeProbe);
             }
+            for (String a : getParameters().getRaw()) {
+                if (a.startsWith("--frame=")) {
+                    jumpToFrame(Integer.parseInt(a.substring("--frame=".length())));
+                }
+            }
         });
+    }
+
+    /** {@code --frame=N}：等这一轮执行结束后直接跳到第 N 帧（截图取证用，可重复）。 */
+    private void jumpToFrame(int target) {
+        pendingFrame = target;
+        if (player.size() > 0) {
+            int idx = Math.max(1, Math.min(player.size(), target));
+            player.go(idx - 1);
+            seek.setValue(idx);
+            renderCurrent();
+        }
     }
 
     /** 窗口尺寸按屏幕可用区取，避免高 DPI 屏上超出屏幕把底部控制条裁掉。 */
@@ -421,6 +439,12 @@ public class MainApp extends javafx.application.Application {
             setStatus("执行完成：入口 " + r.entry() + "，共 " + r.events().size() + " 帧"
                     + (r.deduped() > 0 ? "（同态合并 " + r.deduped() + " 次）" : "") + extra);
             renderCurrent();
+            if (pendingFrame > 0 && player.size() > 0) {
+                int idx = Math.max(1, Math.min(player.size(), pendingFrame));
+                player.go(idx - 1);
+                seek.setValue(idx);
+                renderCurrent();
+            }
         }
     }
 

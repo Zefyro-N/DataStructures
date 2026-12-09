@@ -503,7 +503,7 @@ public final class Parser {
                 } else if (isTypeStart()) {
                     init = parseLocalDecl();
                 } else {
-                    Ast.Expr e = parseExpr();
+                    Ast.Expr e = parseExprList();
                     expect(TokenKind.SEMI, "for 的第一个分号前语法有误");
                     init = new Ast.ExprStmt(e.line, e.col, e);
                 }
@@ -514,7 +514,7 @@ public final class Parser {
                 expect(TokenKind.SEMI, "for 的第二个分号前语法有误");
                 Ast.Expr step = null;
                 if (!check(TokenKind.RPAREN)) {
-                    step = parseExpr();
+                    step = parseExprList();
                 }
                 expect(TokenKind.RPAREN, "for 头部缺少 )");
                 return new Ast.ForStmt(t.line(), t.col(), init, cond, step, parseStmt());
@@ -762,6 +762,17 @@ public final class Parser {
                 return e;
             }
         }
+    }
+
+    /** 表达式序列（逗号表达式）：{@code a, b, c}。只在 for 头里使用。 */
+    private Ast.Expr parseExprList() {
+        Ast.Expr e = parseExpr();
+        while (check(TokenKind.COMMA)) {
+            Token c = advance();
+            Ast.Expr right = parseExpr();
+            e = new Ast.Comma(c.line(), c.col(), e, right);
+        }
+        return e;
     }
 
     private Ast.Expr parsePrimary() {

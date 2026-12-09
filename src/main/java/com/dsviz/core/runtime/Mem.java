@@ -36,7 +36,7 @@ public final class Mem {
         public final int addr;
         public int size;
         public final byte[] data;
-        public final CType type;
+        public CType type;      // malloc 出来的块可由强转目标「补上」真实类型（见 Interpreter 的 Cast 分支）
         public final String tag;
         public boolean alive = true;
 
@@ -61,6 +61,26 @@ public final class Mem {
     private final TreeMap<Integer, Block> blocks = new TreeMap<>();
     private int globalNext = GLOBAL_BASE;
     private int stackNext = STACK_BASE;
+
+    /**
+     * 函数指针单元格「指向哪个函数」——内存里只存了 4 字节地址位（这里是 0），
+     * 名字必须另外记着，否则 {@code visit(...)} 这种调用无法知道调谁。
+     */
+    private final java.util.Map<Integer, String> funcNames = new java.util.HashMap<>();
+
+    /** 记住某个 4 字节单元里存的是哪个函数（值为 null 表示清除）。 */
+    public void setFuncName(int addr, String name) {
+        if (name == null) {
+            funcNames.remove(addr);
+        } else {
+            funcNames.put(addr, name);
+        }
+    }
+
+    /** 该单元里存的函数名；不是函数指针则为 null。 */
+    public String funcNameAt(int addr) {
+        return funcNames.get(addr);
+    }
 
     public Block create(int addr, int size, CType type, String tag) {
         int s = Math.max(1, size);

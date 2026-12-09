@@ -1,0 +1,16 @@
+{
+  "entry": "CreateList_H",
+  "args": {
+    "L": {
+      "init": "linklist",
+      "params": {
+        "elem": []
+      }
+    },
+    "n": 4
+  },
+  "view": {
+    "layout": "LIST",
+    "root": "L"
+  }
+}

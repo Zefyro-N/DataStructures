@@ -18,8 +18,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 树遍历解释器：执行 AST 并发射事件流。
@@ -51,12 +53,14 @@ public final class Interpreter {
         final int callCol;
         final Map<String, LValue> locals = new LinkedHashMap<>();
         final int stackMark;
+        final int id;
 
-        Frame(String func, int callLine, int callCol, int stackMark) {
+        Frame(String func, int callLine, int callCol, int stackMark, int id) {
             this.func = func;
             this.callLine = callLine;
             this.callCol = callCol;
             this.stackMark = stackMark;
+            this.id = id;
         }
     }
 
@@ -90,6 +94,16 @@ public final class Interpreter {
     private final Map<String, Ast.FuncDecl> funcs = new LinkedHashMap<>();
     private final Map<String, LValue> globals = new LinkedHashMap<>();
     private final Deque<Frame> frames = new ArrayDeque<>();
+    private int frameSeq = 0;
+
+    /**
+     * 「结点归属哪个帧」：某个帧的指针形参指向结点 X 时，把 X 记在它名下。
+     *
+     * <p>用途只是给视图一个<b>真实</b>的“已完成”信号 —— 帧返回后，它名下的结点就标 done。
+     * 这是从执行事实推导出来的，不是为了让画面好看而编造的状态（TASK-0003 §3.1-9 要求不得改 Event 契约）。
+     */
+    private final Map<Integer, Integer> nodeOwner = new LinkedHashMap<>();
+    private final Set<Integer> returnedFrames = new LinkedHashSet<>();
 
     private final StringBuilder output = new StringBuilder();
     private final Map<Integer, String> blockIds = new LinkedHashMap<>();
@@ -163,7 +177,7 @@ public final class Interpreter {
 
     private Value callUser(Ast.FuncDecl f, List<Arg> args, int callLine, int callCol) {
         budget.checkDepth(frames.size() + 1, callLine, callCol);
-        Frame fr = new Frame(f.name, callLine, callCol, mem.stackMark());
+        Frame fr = new Frame(f.name, callLine, callCol, mem.stackMark(), ++frameSeq);
         frames.push(fr);
 
         int saveLine = line;
@@ -184,6 +198,13 @@ public final class Interpreter {
                 LValue.Cell lv = new LValue.Cell(mem, b.addr, p.type);
                 Value v = i < args.size() ? args.get(i).value() : Value.zero(p.type);
                 lv.set(coerce(v, p.type));
+                // 指针形参指向的结点记在本帧名下：帧返回后，那些结点就是“已完成”
+                if (p.type instanceof CType.Ptr && p.type.pointee() instanceof CType.Struct) {
+                    int target = lv.get().asInt();
+                    if (target != 0) {
+                        nodeOwner.put(target, fr.id);
+                    }
+                }
                 fr.locals.put(p.name, lv);
             }
             i++;
@@ -209,6 +230,7 @@ public final class Interpreter {
         }
         mem.restoreStack(fr.stackMark);
         frames.pop();
+        returnedFrames.add(fr.id);   // 本帧已返回：它名下的结点从此可以标 done
         line = saveLine;
         col = saveCol;
         return coerce(ret, f.ret);
@@ -435,6 +457,10 @@ public final class Interpreter {
             }
             throw DsvizError.compile(id.line, id.col, "运行期找不到标识符 '" + id.name + "'", null);
         }
+        if (e instanceof Ast.Comma c) {
+            eval(c.left);
+            return eval(c.right);
+        }
         if (e instanceof Ast.Assign a) {
             LValue lv = lvalue(a.target);
             Value rhs = eval(a.value);
@@ -508,6 +534,14 @@ public final class Interpreter {
         }
         if (e instanceof Ast.Cast c) {
             Value v = eval(c.value);
+            // (LNode *)malloc(sizeof(LNode))：malloc 只能拿到字节数，堆块真实类型靠这个强转补上，
+            // 否则内存视图只能把整个结点画成一个 0x… 单元（看不到 data / next）。
+            if (c.target instanceof CType.Ptr p && p.base instanceof CType.Struct st) {
+                Mem.Block b = mem.find(v.asInt());
+                if (b != null && b.type instanceof CType.Ptr && p.base.size() == b.size) {
+                    b.type = st;
+                }
+            }
             return coerce(v, c.target);
         }
         if (e instanceof Ast.Sizeof sz) {
@@ -935,6 +969,11 @@ public final class Interpreter {
         if (target instanceof CType.Ref r) {
             return coerce(v, r.base);
         }
+        // 函数值（函数名做实参）不能被转换成整数/指针而丢掉「叫什么名字」
+        if (v.funcRef != null && (target instanceof CType.Func
+                || (target instanceof CType.Ptr p && p.base instanceof CType.Func))) {
+            return v.asType(target);
+        }
         if (target == CType.DOUBLE || target == CType.FLOAT) {
             return v.type == CType.DOUBLE ? v.asType(target) : Value.ofDouble(v.asInt()).asType(target);
         }
@@ -955,13 +994,19 @@ public final class Interpreter {
 
     // ============================ 事件 ============================
 
+    private boolean isNodeDone(int addr) {
+        Integer owner = nodeOwner.get(addr);
+        return owner != null && returnedFrames.contains(owner);
+    }
+
     private void emit(Kind kind, int line, int col, String note, List<Event.StatView> stats) {
         if (suppress) {
             return;
         }
         seq++;
         String out = takeOutput();
-        Event.Logic logic = LogicBuilder.build(mem, visibleVars(), viewHint, viewRoot, this::idOf);
+        Event.Logic logic = LogicBuilder.build(mem, visibleVars(), viewHint, viewRoot, this::idOf,
+                this::isNodeDone);
         Event e = new Event(seq, line, col, kind, snapshotFrames(), snapshotVars(),
                 snapshotBlocks(), note, out.isEmpty() ? "" : out,
                 stats == null ? List.of() : stats, 1, logic);

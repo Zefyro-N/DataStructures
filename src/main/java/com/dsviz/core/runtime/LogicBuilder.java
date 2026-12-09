@@ -41,22 +41,27 @@ public final class LogicBuilder {
     private final Mem mem;
     private final Map<String, LValue> vars;
     private final Function<Integer, String> idOf;
+    private final java.util.function.IntPredicate isDone;
 
-    private LogicBuilder(Mem mem, Map<String, LValue> vars, Function<Integer, String> idOf) {
+    private LogicBuilder(Mem mem, Map<String, LValue> vars, Function<Integer, String> idOf,
+                        java.util.function.IntPredicate isDone) {
         this.mem = mem;
         this.vars = vars;
         this.idOf = idOf;
+        this.isDone = isDone;
     }
 
     /**
      * @param hint 启动配置里显式指定的布局（可为 null = 自动推断）
      * @param root 启动配置里指定的根变量名（可为 null）
+     * @param isDone 该地址所属的帧是否已返回（树的“已完成子树”着色；可为 null）
      */
     public static Event.Logic build(Mem mem, Map<String, LValue> vars,
                                     Event.Layout hint, String root,
-                                    Function<Integer, String> idOf) {
+                                    Function<Integer, String> idOf,
+                                    java.util.function.IntPredicate isDone) {
         try {
-            return new LogicBuilder(mem, vars, idOf).doBuild(hint, root);
+            return new LogicBuilder(mem, vars, idOf, isDone).doBuild(hint, root);
         } catch (RuntimeException ex) {
             return Event.Logic.EMPTY;
         }
@@ -244,7 +249,13 @@ public final class LogicBuilder {
         if (visited) {
             return "done";
         }
-        return pointedBy(pointers, addr) ? "active" : "normal";
+        if (pointedBy(pointers, addr)) {
+            return "active";        // 当前正在看它（红）优先于已完成
+        }
+        if (isDone != null && isDone.test(addr)) {
+            return "done";           // 拥有它的那个帧已经返回（绿）
+        }
+        return "normal";
     }
 
     static String hex(int v) {

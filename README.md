@@ -2,7 +2,7 @@
 
 > **粘贴严蔚敏教材原样 C 代码 → 自研解释器真实执行 → 视图同步可视化**
 >
-> 课程设计题目 5（虚拟实验演示程序）。**P2 阶段：三块画布 + 26 个示例**。
+> 课程设计题目 5（虚拟实验演示程序）。**P2 + 补丁：三块画布 + 29 个教材示例**。
 
 ---
 
@@ -15,7 +15,19 @@
   2. **物理存储视图**：块起始地址、**每格地址**、块间「空闲」字节数、指针箭头、状态色（五项缺一不可）
   3. **调用栈视图**：帧逐层压入/弹出、当前帧高亮、递归深度
 - 底部播放条：首 / 上一步 / 播放 / 下一步 / 尾 / 拖动定位；`printf` 输出随帧回退
-- **26 个教材示例**（覆盖题目 5 的 23 个算法编号）：线性表 5 · 栈队列 3 · 矩阵 3 · 树 8 · 图遍历 4（另有拆分）
+- **29 个教材示例**（30 个 `.c` 文件）——示例清单见 §5：
+
+| 分组 | 示例 |
+|---|---|
+| 线性表（8） | `seqlist-insert` `seqlist-delete` `singly-build`（尾插）`singly-build-head`（头插）`singly-insert` `singly-delete` `circular` `double-insert` `static-list` |
+| 栈队列（3） | `seqstack` `cirqueue` `linkqueue` |
+| 数组与矩阵（4） | `matrix2d` `symmatrix` `sparse` `sparse-transpose`（教材 `num[]`/`cpot[]` 快速转置） |
+| 树（9） | `bitree-preorder` `bitree-inorder` `bitree-postorder` `bitree-level` `bitree-visit`（函数指针 `visit`）`threaded` `trilist` `seqtree` `huffman`（建树 + 编码 `HC[]`） |
+| 图（4） | `mgraph-dfs` `mgraph-bfs` `algraph-dfs` `algraph-bfs` |
+| 递归（1） | `recursion-fact` |
+
+> 示例的**算法结果**有独立断言（`SampleSemanticsTest`）：头插必须逆序、转置必须真的把 `(i,j)` 换成 `(j,i)`、
+> 哈夫曼编码必须两两不互为前缀、函数指针遍历必须与直接递归输出一致。
 
 **P2 不做**：`BARS` 条形图（排序/查找）、BST/AVL 旋转动画、图算法专用面板、便携版打包 —— 归 P3–P5。
 

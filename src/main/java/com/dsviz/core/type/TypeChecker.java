@@ -420,6 +420,10 @@ public final class TypeChecker {
                 }
             }
         }
+        if (e instanceof Ast.Comma c) {
+            typeOf(c.left);
+            return typeOf(c.right);
+        }
         if (e instanceof Ast.Assign a) {
             CType target = typeOf(a.target);
             CType value = typeOf(a.value);
@@ -573,6 +577,17 @@ public final class TypeChecker {
         }
     }
 
+    /** 取出函数指针类型（{@code Func} 或 {@code Ptr(Func)}），不是则返回 null。 */
+    private static CType.Func asFunc(CType t) {
+        if (t instanceof CType.Func f) {
+            return f;
+        }
+        if (t instanceof CType.Ptr p && p.base instanceof CType.Func f) {
+            return f;
+        }
+        return null;
+    }
+
     public static boolean assignable(CType target, CType actual) {
         if (target == actual) {
             return true;
@@ -600,6 +615,13 @@ public final class TypeChecker {
         }
         if (actual instanceof CType.Ref ar) {
             return assignable(target, ar.base);
+        }
+        // 函数指针：CType.Func 本身就是「函数指针」类型，有时会被包一层 Ptr（声明符括号的残余），
+        // 两者视为同一种，按签名比较
+        CType.Func tf = asFunc(target);
+        CType.Func af = asFunc(actual);
+        if (tf != null && af != null) {
+            return tf.display().equals(af.display());
         }
         return same(target, actual);
     }

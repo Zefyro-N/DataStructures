@@ -56,7 +56,9 @@ public interface LValue {
                 return Value.ofChar(mem.readByte(addr));
             }
             if (type instanceof CType.Ptr || type instanceof CType.Ref) {
-                return Value.ofPtr(type.pointee(), mem.readInt(addr)).asType(type);
+                String fn = mem.funcNameAt(addr);
+                Value pv = Value.ofPtr(type.pointee(), mem.readInt(addr)).asType(type);
+                return fn == null ? pv : Value.ofFunc(type, fn);
             }
             return Value.ofInt(mem.readInt(addr));
         }
@@ -79,6 +81,7 @@ public interface LValue {
                 return;
             }
             mem.writeInt(addr, v.asInt());
+            mem.setFuncName(addr, v.funcRef);   // 函数指针的「指向谁」要另外记着
         }
 
         @Override

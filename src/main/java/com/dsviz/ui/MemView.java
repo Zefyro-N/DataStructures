@@ -137,7 +137,13 @@ public final class MemView extends Pane {
                 g.setFont(F_ADDR);
                 g.setFill(GAP);
                 g.setTextAlign(TextAlignment.RIGHT);
-                g.fillText("↑ " + gap + "B 空闲", w - 12, y + 10);
+                // 跨区域（栈区 0x7FFC… ↔ 全局/堆区 0x0F80…）的「空隙」不是一个结构体的闲置空间，
+                // 写字节数会让人以为“这里有 8 MB 可以被这个结构体用”，所以只标区域分隔。
+                if (gap > 65536) {
+                    g.fillText("— 区域分隔 —", w - 12, y + 10);
+                } else {
+                    g.fillText("↑ " + gap + "B 空闲", w - 12, y + 10);
+                }
             }
             y += blockH + BLOCK_GAP;
             prevEnd = Math.max(prevEnd, (long) b.addr() + b.size());
@@ -164,20 +170,6 @@ public final class MemView extends Pane {
         int rows = (int) Math.ceil(n / perRow);
         double cols = Math.min(n, perRow);
         return new double[]{cols * CELL_W + 2, rows * (CELL_H + ADDR_H) + BLOCK_TAG_H};
-    }
-
-    private void drawGap(GraphicsContext g, double x, double y, long gap) {
-        g.setStroke(GAP);
-        g.setLineWidth(1);
-        g.setLineDashes(3, 3);
-        g.strokeLine(x, y + 6, x, y + CELL_H);
-        g.setLineDashes();
-        g.setFont(F_ADDR);
-        g.setFill(GAP);
-        g.setTextAlign(TextAlignment.CENTER);
-        g.fillText("⋯", x + 11, y + CELL_H / 2);
-        g.fillText(gap + "B", x + 11, y + CELL_H / 2 + 12);
-        g.fillText("空闲", x + 11, y + CELL_H / 2 + 23);
     }
 
     /**

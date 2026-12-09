@@ -31,7 +31,8 @@ class SampleBatchTest {
             "matrix2d", "symmatrix", "sparse",
             "bitree-preorder", "bitree-inorder", "bitree-postorder", "bitree-level",
             "threaded", "trilist", "seqtree", "huffman",
-            "mgraph-dfs", "mgraph-bfs", "algraph-dfs", "algraph-bfs");
+            "mgraph-dfs", "mgraph-bfs", "algraph-dfs", "algraph-bfs",
+            "singly-build-head", "sparse-transpose", "bitree-visit");
 
     static Stream<String> samples() {
         return SAMPLES.stream();
