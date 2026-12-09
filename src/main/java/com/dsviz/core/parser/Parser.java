@@ -49,6 +49,8 @@ public final class Parser {
     private final List<Token> tokens;
     private int pos;
     private final Map<String, CType> typedefs = new LinkedHashMap<>();
+    /** enum 常量：解析完以全局 const 变量注入编译单元。 */
+    private final List<Ast.VarDecl> enumConsts = new ArrayList<>();
     private final Map<String, StructDef> structs = new LinkedHashMap<>();
 
     private Parser(List<Token> tokens) {
@@ -67,6 +69,14 @@ public final class Parser {
         Ast.Unit unit = new Ast.Unit(first.line(), first.col());
         while (!check(TokenKind.EOF)) {
             parseExternalDecl(unit);
+        }
+        // enum 常量放在最前面：它们可能被任何函数用到
+        if (!enumConsts.isEmpty()) {
+            List<Ast.Decl> merged = new ArrayList<>(enumConsts);
+            merged.addAll(unit.decls);
+            Ast.Unit withEnums = new Ast.Unit(unit.line, unit.col);
+            withEnums.decls.addAll(merged);
+            return new Result(withEnums, typedefs, structs);
         }
         return new Result(unit, typedefs, structs);
     }
@@ -143,13 +153,21 @@ public final class Parser {
     // ============================ 类型 ============================
 
     private CType parseTypeSpec() {
+        boolean sawUnsigned = false;
         while (check(TokenKind.KW_CONST) || check(TokenKind.KW_STATIC) || check(TokenKind.KW_EXTERN)
                 || check(TokenKind.KW_VOLATILE) || check(TokenKind.KW_REGISTER)
                 || check(TokenKind.KW_UNSIGNED) || check(TokenKind.KW_SIGNED)
                 || check(TokenKind.KW_LONG) || check(TokenKind.KW_SHORT)) {
+            if (check(TokenKind.KW_UNSIGNED)) {
+                sawUnsigned = true;      // (unsigned) 这种单独出现的强转等价于 unsigned int
+            }
             advance();
         }
         Token t = peek();
+        if (sawUnsigned && !(check(TokenKind.KW_INT) || check(TokenKind.KW_CHAR)
+                || check(TokenKind.KW_DOUBLE) || check(TokenKind.KW_FLOAT) || check(TokenKind.KW_VOID))) {
+            return CType.INT;
+        }
         if (match(TokenKind.KW_INT)) {
             return CType.INT;
         }
@@ -172,7 +190,7 @@ public final class Parser {
             throw DsvizError.unsupported(t.line(), t.col(), "union（共用体）");
         }
         if (check(TokenKind.KW_ENUM)) {
-            throw DsvizError.unsupported(t.line(), t.col(), "enum（枚举）");
+            return parseEnumSpec();
         }
         if (check(TokenKind.IDENT)) {
             CType td = typedefs.get(t.text());
@@ -187,6 +205,44 @@ public final class Parser {
         }
         throw DsvizError.compile(t.line(), t.col(), "这里应该是类型名，读到的是 '" + t.text() + "'",
                 "常见原因：上一条语句缺少分号，导致声明与下一条粘在一起。");
+    }
+
+    /**
+     * {@code enum [Tag] { A, B = 5, C }}：本质就是 int 常量。
+     *
+     * <p>常量以「全局 const 变量」的形式注入到编译单元（{@code enumConsts}），
+     * 后面按普通标识符使用，不需要在解释器里新增一套符号表。
+     */
+    private CType parseEnumSpec() {
+        Token kw = advance();                       // enum
+        if (check(TokenKind.IDENT)) {
+            advance();                              // 可选的 tag
+        }
+        if (!match(TokenKind.LBRACE)) {
+            return CType.INT;                       // enum Color x; —— 只用类型，常量别处定义过
+        }
+        int next = 0;
+        while (!check(TokenKind.RBRACE) && !check(TokenKind.EOF)) {
+            Token nameTok = expect(TokenKind.IDENT, "enum 里应该是常量名");
+            int value = next;
+            if (match(TokenKind.ASSIGN)) {
+                Ast.Expr e = parseExpr();
+                Integer cv = constEval(e);
+                if (cv == null) {
+                    throw DsvizError.compile(nameTok.line(), nameTok.col(),
+                            "enum 常量的初值必须是整型常量表达式", null);
+                }
+                value = cv;
+            }
+            enumConsts.add(new Ast.VarDecl(nameTok.line(), nameTok.col(), nameTok.text(),
+                    CType.INT, new Ast.IntLit(nameTok.line(), nameTok.col(), value)));
+            next = value + 1;
+            if (!match(TokenKind.COMMA)) {
+                break;
+            }
+        }
+        expect(TokenKind.RBRACE, "enum 缺少 }");
+        return CType.INT;
     }
 
     private CType parseStructSpec() {
@@ -209,6 +265,13 @@ public final class Parser {
                 CType ft = parseTypeSpec();
                 do {
                     Declarator fd = parseDeclarator(ft);
+                    if (check(TokenKind.COLON)) {
+                        Token colon = advance();
+                        throw DsvizError.unsupported(fd.line, colon.col(),
+                                "位域（" + fd.name + " : n）")
+                                .withHint("位域在本工具里没有意义（教学关注的是结点与指针）；"
+                                        + "改成一个普通的 int 字段即可。");
+                    }
                     if (fd.type instanceof CType.Func) {
                         throw DsvizError.compile(fd.line, fd.col,
                                 "结构体字段不能是函数（'" + fd.name + "'）",
@@ -578,6 +641,11 @@ public final class Parser {
                 return new Ast.ExprStmt(t.line(), t.col(), null);
             }
             default: {
+                // goto 标签：标识符后面紧跟冒号（学生写 goto 时最先撞上的就是这里）
+                if (t.kind() == TokenKind.IDENT && peekAt(1).kind() == TokenKind.COLON) {
+                    throw DsvizError.unsupported(t.line(), t.col(), "goto 与标签（" + t.text() + ":）")
+                            .withHint("改用 while / for 循环表达同样的跳转；标签语句在本工具里不执行。");
+                }
                 Ast.Expr e = parseExpr();
                 expect(TokenKind.SEMI, "语句末尾缺少分号 ;");
                 return new Ast.ExprStmt(t.line(), t.col(), e);
@@ -614,6 +682,11 @@ public final class Parser {
             case STAR_ASSIGN -> "*=";
             case SLASH_ASSIGN -> "/=";
             case PERCENT_ASSIGN -> "%=";
+            case SHL_ASSIGN -> "<<=";
+            case SHR_ASSIGN -> ">>=";
+            case AND_ASSIGN -> "&=";
+            case OR_ASSIGN -> "|=";
+            case XOR_ASSIGN -> "^=";
             default -> null;
         };
         if (op != null) {
@@ -823,6 +896,18 @@ public final class Parser {
             Ast.Expr e = parseExpr();
             expect(TokenKind.RPAREN, "括号不配对，缺少 )");
             return e;
+        }
+        if (t.kind() == TokenKind.LBRACE) {
+            throw DsvizError.compile(t.line(), t.col(),
+                    "这里出现了 '{'：花括号初始化只能写在变量声明里",
+                    "正确写法：int a[3] = {1, 2, 3};（声明处一次性赋值）。"
+                            + "如果是想整体赋值，请逐个元素赋值：a[0] = 1; a[1] = 2; …");
+        }
+        if (t.text().equals("class") || t.text().equals("using")
+                || t.text().equals("namespace") || t.text().equals("template")) {
+            throw DsvizError.compile(t.line(), t.col(),
+                    "这是 C++ 语法（" + t.text() + "），本工具是 C 教学子集",
+                    "如需演示，请改用 C 的 struct + 函数 + printf 写法。");
         }
         throw DsvizError.compile(t.line(), t.col(), "这里应该是一个表达式，读到的是 '" + t.text() + "'",
                 "常见原因：缺少运算符、多了逗号、或上一行没写完。");

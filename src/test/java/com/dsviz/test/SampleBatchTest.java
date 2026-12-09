@@ -36,7 +36,8 @@ class SampleBatchTest {
             "bst-create", "bst-search", "bst-delete", "avl-rotate",
             "seq-search", "hash-linear", "hash-chain",
             "sort-insert", "sort-bininsert", "sort-bubble", "sort-quick",
-            "sort-select", "sort-heap", "sort-merge");
+            "sort-select", "sort-heap", "sort-merge",
+            "sort-demo-interactive");
 
     static Stream<String> samples() {
         return SAMPLES.stream();

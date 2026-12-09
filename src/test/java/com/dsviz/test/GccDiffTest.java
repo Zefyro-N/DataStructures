@@ -117,4 +117,23 @@ class GccDiffTest {
                 }
                 """);
     }
+
+    @Test
+    @DisplayName("差分 4：printf 格式矩阵（flags/width/precision/各转换符）与 gcc 逐字符相同")
+    void printfFormatMatrix() throws Exception {
+        diff("diff4", """
+                #include <stdio.h>
+                int main() {
+                    int x = 42, n = -7;
+                    char s[8];
+                    s[0] = 'a'; s[1] = 'b'; s[2] = 0;
+                    printf("[%3d][%-3d][%05d][%+d][% d][%.3d]\\n", x, x, x, n, x, x);
+                    printf("[%.2f][%8.3f][%-8.2f][%+.1f]\\n", 3.14159, 2.5, 2.5, 2.5);
+                    printf("[%u][%x][%X][%o][%5u]\\n", n, 255, 255, 8, 7);
+                    printf("[%s][%.1s][%5s][%-5s][%c][%%]\\n", s, s, s, s, 'Z');
+                    printf("[%d][%i][%2c]\\n", 0, -1, 'Q');
+                    return 0;
+                }
+                """);
+    }
 }

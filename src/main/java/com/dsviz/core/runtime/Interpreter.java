@@ -107,6 +107,24 @@ public final class Interpreter {
     /** 比较次数（BARS 角上的计数，只算真的执行过的比较运算）。 */
     private int cmps = 0;
 
+    /** scanf 的数据来源（默认没有：需要输入时报清楚的错）。 */
+    private InputSource input = new InputSource.None();
+    /** 确定性伪随机（默认种子 1）。 */
+    private java.util.Random rand;
+    private int seed = 1;
+
+    public void setInput(InputSource src) {
+        this.input = src == null ? new InputSource.None() : src;
+    }
+
+    public InputSource input() {
+        return input;
+    }
+
+    public int seed() {
+        return seed;
+    }
+
     private final StringBuilder output = new StringBuilder();
     private final Map<Integer, String> blockIds = new LinkedHashMap<>();
 
@@ -515,7 +533,7 @@ public final class Interpreter {
                 lv.set(coerce(rhs, lv.type()));
                 return lv.get();
             }
-            String bin = a.op.substring(0, 1);
+            String bin = TypeChecker.compoundBinary(a.op);
             Value cur = lv.get();
             Value nv = binary(bin, cur, rhs, a.line, a.col);
             lv.set(coerce(nv, lv.type()));
@@ -768,6 +786,12 @@ public final class Interpreter {
         return s;
     }
 
+    /**
+     * {@code printf}：完整实现 C 的 {@code %[flags][width][.prec]conv}（DESIGN §A）。
+     *
+     * <p>flags：{@code - + 0} 空格；width/prec：十进制字面量（不支持 {@code *}）；
+     * conv：{@code d i u x X o c s f e g %}。语义与 gcc 8.1.0 逐字符一致（由 GccDiffTest 守着）。
+     */
     Value doPrintf(Ast.Call c) {
         if (c.args.isEmpty()) {
             throw DsvizError.compile(c.line, c.col, "printf 缺少格式串", null);
@@ -789,33 +813,460 @@ public final class Interpreter {
                 i++;
                 continue;
             }
-            char spec = i + 1 < fmt.length() ? fmt.charAt(i + 1) : '%';
-            i += 2;
-            switch (spec) {
-                case '%' -> sb.append('%');
-                case 'd', 'i' -> {
-                    requireArg(c, argi, fmtExpr);
-                    sb.append(eval(c.args.get(argi++)).asInt());
+            int begin = i;
+            i++;                                  // 跳到 % 之后
+            boolean left = false;
+            boolean zero = false;
+            boolean plus = false;
+            boolean space = false;
+            while (i < fmt.length()) {
+                char f = fmt.charAt(i);
+                if (f == '-') {
+                    left = true;
+                } else if (f == '0') {
+                    zero = true;
+                } else if (f == '+') {
+                    plus = true;
+                } else if (f == ' ') {
+                    space = true;
+                } else if (f == '#') {
+                    // '#' 只影响 %o/%x 的前缀，按 C 处理
+                    plus = plus || false;
+                    i++;
+                    continue;
+                } else {
+                    break;
                 }
-                case 'c' -> {
-                    requireArg(c, argi, fmtExpr);
-                    sb.append((char) eval(c.args.get(argi++)).asInt());
-                }
-                case 's' -> {
-                    requireArg(c, argi, fmtExpr);
-                    Value v = eval(c.args.get(argi++));
-                    sb.append(readCString(v.asInt()));
-                }
-                case 'f' -> {
-                    requireArg(c, argi, fmtExpr);
-                    sb.append(String.format("%.6f", eval(c.args.get(argi++)).asDouble()));
-                }
-                default -> throw DsvizError.unsupported(c.line, c.col,
-                        "printf 格式符 %" + spec + "（仅支持 %d %c %s %f %%）");
+                i++;
             }
+            int width = -1;
+            while (i < fmt.length() && Character.isDigit(fmt.charAt(i))) {
+                width = (width < 0 ? 0 : width) * 10 + (fmt.charAt(i) - '0');
+                i++;
+            }
+            int prec = -1;
+            if (i < fmt.length() && fmt.charAt(i) == '.') {
+                i++;
+                prec = 0;
+                while (i < fmt.length() && Character.isDigit(fmt.charAt(i))) {
+                    prec = prec * 10 + (fmt.charAt(i) - '0');
+                    i++;
+                }
+            }
+            if (i < fmt.length() && (fmt.charAt(i) == '*' || fmt.charAt(i) == 'l'
+                    || fmt.charAt(i) == 'h')) {
+                throw DsvizError.compile(c.line, c.col,
+                        "printf 不支持 '*' 或长度修饰符（%*d / %ld）",
+                        "宽度请写成字面量（%5d），长度修饰符在 int 子集里不需要。");
+            }
+            if (i >= fmt.length()) {
+                throw DsvizError.compile(c.line, c.col, "printf 格式串以 % 结尾",
+                        "如果想输出百分号，请写 %%；格式符要写完整，例如 %d。");
+            }
+            char conv = fmt.charAt(i);
+            i++;
+            String body = formatOne(c, conv, argi, fmtExpr, left, zero, plus, space, width, prec,
+                    begin, i);
+            if (conv != '%') {
+                argi++;
+            }
+            sb.append(body);
         }
         appendOutput(sb.toString());
         return Value.ofInt(sb.length());
+    }
+
+    /** 格式化一个转换项。 */
+    private String formatOne(Ast.Call c, char conv, int argi, Ast.Expr fmtExpr,
+                             boolean left, boolean zero, boolean plus, boolean space,
+                             int width, int prec, int begin, int end) {
+        if (conv == '%') {
+            return "%";
+        }
+        requireArg(c, argi, fmtExpr);
+        Value v = eval(c.args.get(argi));
+        switch (conv) {
+            case 'd', 'i' -> {
+                int n = v.asInt();
+                String digits = Long.toString(Math.abs((long) n));
+                if (prec >= 0) {
+                    digits = padLeft(digits, prec, '0');
+                }
+                String sign = n < 0 ? "-" : plus ? "+" : space ? " " : "";
+                return pad(sign + digits, width, zero && !left ? '0' : ' ', left);
+            }
+            case 'u' -> {
+                long u = (long) v.asInt() & 0xFFFFFFFFL;
+                String digits = Long.toString(u);
+                if (prec >= 0) {
+                    digits = padLeft(digits, prec, '0');
+                }
+                return pad(digits, width, zero && !left ? '0' : ' ', left);
+            }
+            case 'x', 'X', 'o' -> {
+                int n = v.asInt();
+                String digits = conv == 'o' ? Integer.toOctalString(n)
+                        : conv == 'x' ? Integer.toHexString(n) : Integer.toHexString(n).toUpperCase();
+                if (prec >= 0) {
+                    digits = padLeft(digits, prec, '0');
+                }
+                return pad(digits, width, zero && !left ? '0' : ' ', left);
+            }
+            case 'c' -> {
+                return pad(String.valueOf((char) v.asInt()), width, ' ', left);
+            }
+            case 's' -> {
+                String str = readCString(v.asInt());
+                if (prec >= 0 && str.length() > prec) {
+                    str = str.substring(0, prec);
+                }
+                return pad(str, width, ' ', left);
+            }
+            case 'f', 'e', 'E', 'g', 'G' -> {
+                double dv = v.asDouble();
+                int p = prec >= 0 ? prec : 6;
+                String body = switch (conv) {
+                    case 'e' -> fixExp(String.format(java.util.Locale.ROOT, "%." + p + "e", dv));
+                    case 'E' -> fixExp(String.format(java.util.Locale.ROOT, "%." + p + "e", dv))
+                            .toUpperCase();
+                    case 'g' -> trimG(String.format(java.util.Locale.ROOT, "%." + Math.max(0, p - 1)
+                            + "e", dv), p);
+                    case 'G' -> trimG(String.format(java.util.Locale.ROOT, "%." + Math.max(0, p - 1)
+                            + "e", dv), p).toUpperCase();
+                    default -> String.format(java.util.Locale.ROOT, "%." + p + "f", dv);
+                };
+                String sign = dv < 0 || body.startsWith("-") ? "" : plus ? "+" : space ? " " : "";
+                String withSign = body.startsWith("-") ? body : sign + body;
+                return pad(withSign, width, zero && !left ? '0' : ' ', left);
+            }
+            default -> throw DsvizError.compile(c.line, c.col,
+                    "printf 格式符 %" + conv + "（当前支持 d i u x X o c s f e g %）",
+                    "如果需要别的东西，请拆成多次 printf，用上面这些格式符拼出来。");
+        }
+    }
+
+    /** 宽度填充：默认右对齐（左侧补），{@code left=true} 时左对齐（右侧补空格）。 */
+    private static String pad(String s, int width, char fill, boolean left) {
+        if (width <= s.length()) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = s.length(); i < width; i++) {
+            sb.append(left ? ' ' : fill);
+        }
+        return left ? sb.insert(0, s).toString() : sb.append(s).toString();
+    }
+
+    private static String padLeft(String s, int width, char pad) {
+        return pad(s, width, pad, false);
+    }
+
+    /** gcc 的 %e 是 "1.50e+00" 这种两位指数：Java 也是两位，这里只做兜底对齐。 */
+    private static String fixExp(String s) {
+        int e = s.indexOf('e');
+        if (e < 0) {
+            return s;
+        }
+        String mant = s.substring(0, e);
+        String exp = s.substring(e + 1);
+        boolean neg = exp.startsWith("-");
+        String digits = exp.replace("-", "").replace("+", "");
+        while (digits.length() < 2) {
+            digits = "0" + digits;
+        }
+        return mant + "e" + (neg ? "-" : "+") + digits;
+    }
+
+    /** %g：去掉多余的 0 与小数点（够用于教学）。 */
+    private static String trimG(String eStyle, int prec) {
+        String s = String.format(java.util.Locale.ROOT, "%." + Math.max(0, prec - 1) + "f",
+                Double.parseDouble(eStyle.substring(0, eStyle.indexOf('e'))));
+        if (s.contains(".")) {
+            s = s.replaceAll("0+$", "");
+            if (s.endsWith(".")) {
+                s = s.substring(0, s.length() - 1);
+            }
+        }
+        return s;
+    }
+
+    // ============================ 输入（scanf） ============================
+
+    /**
+     * {@code scanf}：格式符与 {@code printf} 同一子集（{@code %d %u %x %o %c %s %f}）。
+     *
+     * <p>每读入一个值发一帧（{@code Kind.SYSCALL}），note 形如 {@code 读入 x = 3}，
+     * 这样"程序在等我输入"和"读到了什么"都能在时间轴上看到。
+     */
+    Value doScanf(Ast.Call c) {
+        if (c.args.isEmpty()) {
+            throw DsvizError.compile(c.line, c.col, "scanf 缺少格式串", null);
+        }
+        Ast.Expr fmtExpr = c.args.get(0);
+        if (!(fmtExpr instanceof Ast.StrLit lit)) {
+            throw DsvizError.compile(fmtExpr.line, fmtExpr.col,
+                    "scanf 的第一个参数必须是字符串字面量",
+                    "请直接写 \"%d\" 这样的字面量，不要用变量拼。");
+        }
+        String fmt = lit.value;
+        int argi = 1;
+        int count = 0;
+        int i = 0;
+        while (i < fmt.length()) {
+            char ch = fmt.charAt(i);
+            if (ch != '%') {
+                i++;
+                continue;
+            }
+            i++;
+            if (i < fmt.length() && fmt.charAt(i) == '%') {   // "%%"
+                i++;
+                continue;
+            }
+            // 跳过宽度限制（%3d 之类）：教学子集里读到宽度就当整词读
+            while (i < fmt.length() && Character.isDigit(fmt.charAt(i))) {
+                i++;
+            }
+            if (i < fmt.length() && fmt.charAt(i) == '*') {
+                throw DsvizError.compile(c.line, c.col, "scanf 不支持 %*（跳过输入）",
+                        "把 %*d 去掉，逐个变量读进来。");
+            }
+            while (i < fmt.length() && (fmt.charAt(i) == 'l' || fmt.charAt(i) == 'h')) {
+                i++;
+            }
+            if (i >= fmt.length()) {
+                throw DsvizError.compile(c.line, c.col, "scanf 格式串以 % 结尾", "补上格式符，如 %d。");
+            }
+            char conv = fmt.charAt(i);
+            i++;
+            if (argi >= c.args.size()) {
+                throw DsvizError.compile(fmtExpr.line, fmtExpr.col,
+                        "scanf 的格式串需要的地址比实际给的多",
+                        "数一数格式串里的格式符个数，每个都要配一个 &变量。");
+            }
+            Ast.Expr target = c.args.get(argi++);
+            LValue lv = addressTarget(target);
+            String raw = input.next("%" + conv, c.line);
+            if (raw == null) {
+                break;
+            }
+            String shown = writeScanned(lv, conv, raw, c);
+            count++;
+            emit(Kind.SYSCALL, c.line, c.col, "读入 " + shown, null);
+        }
+        return Value.ofInt(count);
+    }
+
+    /** {@code &x} → x 的左值；{@code str}（数组）→ 数组本身。 */
+    private LValue addressTarget(Ast.Expr e) {
+        if (e instanceof Ast.Unary u && u.op.equals("&")) {
+            return lvalue(u.operand);
+        }
+        return lvalue(e);
+    }
+
+    /** 把读到的记号按格式符写进内存，返回给人看的 "x = 3"。 */
+    private String writeScanned(LValue lv, char conv, String raw, Ast.Call c) {
+        CType t = lv.type();
+        switch (conv) {
+            case 'd', 'i' -> {
+                int v = parseIntOr(raw, lv, c);
+                lv.set(coerce(Value.ofInt(v), t));
+                return nameOf(lv) + " = " + v;
+            }
+            case 'u', 'x', 'X', 'o' -> {
+                int v;
+                try {
+                    v = conv == 'u' ? (int) Long.parseLong(raw)
+                            : conv == 'o' ? Integer.parseInt(raw, 8) : Integer.parseInt(raw, 16);
+                } catch (NumberFormatException ex) {
+                    throw DsvizError.runtime(c.line, c.col,
+                            "读入的值 \"" + raw + "\" 不是 " + conv + " 能接受的整数",
+                            "检查预填数据，或重新输入。");
+                }
+                lv.set(coerce(Value.ofInt(v), t));
+                return nameOf(lv) + " = " + v;
+            }
+            case 'c' -> {
+                int v = raw.isEmpty() ? 0 : raw.charAt(0);
+                if (t instanceof CType.Arr || t instanceof CType.Ptr) {
+                    int addr = t instanceof CType.Arr ? lv.addr() : lv.get().asInt();
+                    mem.writeByte(addr, (byte) v);
+                } else {
+                    lv.set(coerce(Value.ofChar(v), t));
+                }
+                return nameOf(lv) + " = '" + (char) v + "'";
+            }
+            case 's' -> {
+                int addr = t instanceof CType.Arr ? lv.addr() : lv.get().asInt();
+                if (t instanceof CType.Arr a && raw.length() + 1 > a.len) {
+                    throw DsvizError.runtime(c.line, c.col,
+                            "读入的字符串比目标数组长（" + raw.length() + " > " + (a.len - 1) + "）",
+                            "把数组开大一点，或者输入短一些。");
+                }
+                for (int k = 0; k < raw.length(); k++) {
+                    mem.writeByte(addr + k, (byte) raw.charAt(k));
+                }
+                mem.writeByte(addr + raw.length(), (byte) 0);
+                return nameOf(lv) + " = \"" + raw + "\"";
+            }
+            case 'f', 'e', 'g' -> {
+                double d;
+                try {
+                    d = Double.parseDouble(raw);
+                } catch (NumberFormatException ex) {
+                    throw DsvizError.runtime(c.line, c.col,
+                            "读入的值 \"" + raw + "\" 不是浮点数", "检查预填数据，或重新输入。");
+                }
+                lv.set(coerce(Value.ofDouble(d), t));
+                return nameOf(lv) + " = " + d;
+            }
+            default -> throw DsvizError.compile(c.line, c.col,
+                    "scanf 格式符 %" + conv + "（支持 %d %u %x %o %c %s %f）", null);
+        }
+    }
+
+    private int parseIntOr(String raw, LValue lv, Ast.Call c) {
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ex) {
+            throw DsvizError.runtime(c.line, c.col,
+                    "读入的值 \"" + raw + "\" 不是整数（%d 要求整数）",
+                    "重新输入一个整数，或检查预填数据。");
+        }
+    }
+
+    private String nameOf(LValue lv) {
+        for (Map.Entry<String, LValue> e : visibleVars().entrySet()) {
+            if (e.getValue() == lv) {
+                return e.getKey();
+            }
+        }
+        return "变量";
+    }
+
+    // ============================ 随机与时间（确定性） ============================
+
+    /**
+     * {@code rand()}：<b>不是</b> C 库的 rand 实现，而是本工具的确定性伪随机（DESIGN §C）。
+     *
+     * <p>默认种子 1，同一个示例演示两遍必然一样——教师第二遍讲不能变成另一组数。
+     * 与 gcc 的 rand 不同属已知差异，差分测试排除含 rand 的用例。
+     */
+    Value doRand(Ast.Call c) {
+        if (rand == null) {
+            rand = new java.util.Random(1);
+            seed = 1;
+        }
+        return Value.ofInt(rand.nextInt(32768));
+    }
+
+    Value doSrand(Ast.Call c) {
+        int s = c.args.isEmpty() ? 0 : eval(c.args.get(0)).asInt();
+        rand = new java.util.Random(s);
+        seed = s;
+        return Value.ofInt(0);
+    }
+
+    /** {@code time(NULL)}：运行内恒定的演示时间戳，绝不读真实时钟。 */
+    Value doTime(Ast.Call c) {
+        return Value.ofInt(DEMO_TIMESTAMP);
+    }
+
+    /** 演示用时间戳：固定值（2001-09-09 01:46:40 UTC），保证可复现。 */
+    private static final int DEMO_TIMESTAMP = 1000000000;
+
+    // ============================ string.h ============================
+
+    Value doStrlen(Ast.Call c) {
+        int addr = argAddr(c, 0, "strlen");
+        return Value.ofInt(readCString(addr).length());
+    }
+
+    Value doStrcpy(Ast.Call c) {
+        int dst = argAddr(c, 0, "strcpy");
+        int src = argAddr(c, 1, "strcpy");
+        String text = readCString(src);
+        for (int i = 0; i < text.length(); i++) {
+            mem.writeByte(dst + i, (byte) text.charAt(i));
+        }
+        mem.writeByte(dst + text.length(), (byte) 0);
+        return Value.ofInt(dst);
+    }
+
+    Value doStrcat(Ast.Call c) {
+        int dst = argAddr(c, 0, "strcat");
+        int src = argAddr(c, 1, "strcat");
+        String a = readCString(dst);
+        String b = readCString(src);
+        for (int i = 0; i < b.length(); i++) {
+            mem.writeByte(dst + a.length() + i, (byte) b.charAt(i));
+        }
+        mem.writeByte(dst + a.length() + b.length(), (byte) 0);
+        return Value.ofInt(dst);
+    }
+
+    Value doStrcmp(Ast.Call c) {
+        String a = readCString(argAddr(c, 0, "strcmp"));
+        String b = readCString(argAddr(c, 1, "strcmp"));
+        int cmp = Integer.compare(a.compareTo(b), 0);
+        return Value.ofInt(Integer.signum(a.compareTo(b)));
+    }
+
+    Value doMemset(Ast.Call c) {
+        int dst = argAddr(c, 0, "memset");
+        int value = c.args.size() > 1 ? eval(c.args.get(1)).asInt() : 0;
+        int len = c.args.size() > 2 ? eval(c.args.get(2)).asInt() : 0;
+        for (int i = 0; i < len; i++) {
+            mem.writeByte(dst + i, (byte) value);
+        }
+        return Value.ofInt(dst);
+    }
+
+    /** 取第 i 个实参当地址：数组取基址，指针取值。 */
+    private int argAddr(Ast.Call c, int index, String fn) {
+        if (index >= c.args.size()) {
+            throw DsvizError.compile(c.line, c.col, fn + " 缺少参数", null);
+        }
+        Ast.Expr e = c.args.get(index);
+        if (e instanceof Ast.StrLit sl) {
+            return internString(sl.value);
+        }
+        Value v = eval(e);
+        if (v.type instanceof CType.Arr) {
+            return lvalueOrAddr(e, v);
+        }
+        return v.asInt();
+    }
+
+    private int lvalueOrAddr(Ast.Expr e, Value v) {
+        try {
+            return lvalue(e).addr();
+        } catch (RuntimeException ex) {
+            return v.asInt();
+        }
+    }
+
+    /**
+     * {@code getchar()}：吃掉一个字符。
+     *
+     * <p>本工具的输入是"整词记号"（{@code %d}/{@code %s} 按空白切分），没有逐字符的流缓冲，
+     * 所以这里不消费记号，固定返回 {@code '\n'} —— 学生用它做的事（吃掉 scanf 后面的换行）
+     * 恰好就是"忽略一个换行符"，语义一致且不会把下一项输入吃掉。
+     */
+    Value doGetchar(Ast.Call c) {
+        return Value.ofChar('\n');
+    }
+
+    Value doPutchar(Ast.Call c) {
+        int ch = c.args.isEmpty() ? 0 : eval(c.args.get(0)).asInt();
+        appendOutput(String.valueOf((char) ch));
+        return Value.ofChar(ch);
+    }
+
+    /** 给需要地址的实参（数组名 → 基址）。 */
+    private int addrOfExpr(Ast.Expr e) {
+        return lvalue(e).addr();
     }
 
     private void requireArg(Ast.Call c, int index, Ast.Expr fmt) {

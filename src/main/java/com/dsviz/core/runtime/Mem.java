@@ -154,8 +154,17 @@ public final class Mem {
     }
 
     /** 在栈区向下分配。 */
+    /**
+     * 在栈区分配（向下生长）。
+     *
+     * <p><b>必须把大小先对齐再减</b>：以前把 {@code stackNext - size} 向上对齐，
+     * 于是 {@code char ch}（1 字节）会落到上一个变量（如 {@code BinTree *p}，4 字节）的同一地址，
+     * 把它的块覆盖掉 —— 表现是「p 明明是 malloc 出来的，读出来却是 NULL」。
+     * 这个坑在真实作业里极易触发（{@code BinTree *p; char ch;} 这种声明顺序）。
+     */
     public Block allocStack(int size, CType type, String tag) {
-        int addr = CType.alignUp(stackNext - size, 4);
+        int need = CType.alignUp(Math.max(1, size), 4);
+        int addr = stackNext - need;
         if (addr < STACK_LIMIT) {
             throw new IllegalStateException("栈区已满（递归太深或局部变量过大）");
         }

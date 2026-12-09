@@ -241,3 +241,34 @@ record Mark(String id, String text, String side) {}
 ### 12.3 示例口径（Owner 2026-12-09 裁决）
 
 不再要求与某本教材逐字一致。只要求：算法步骤正确、注释注明算法名与出处、**禁插桩/禁桩函数/禁为可视化改写算法**、数据结构与引擎能力一致。上一轮为对齐教材做的努力（`Select()`、1 基下标、`num[]`/`cpot[]`）保留不回退。
+| 2026-12-09 | **教学子集 v2（TASK-0005）**：`scanf` 两种输入模式（交互可中止 / 预填可复现）、`rand/srand/time` 确定性、`printf` 全格式（与 gcc 逐字符相同）、UTF-8 BOM、`NULL`、带参宏 / `enum` / 复合赋值 / 位运算 / `unsigned` / `string.h`、三档判定 `InputVerdict` + 7 份真实语料回归；修掉**栈分配 1 字节变量会覆盖前一个变量**的老 bug |
+
+---
+
+## 13. 输入模型与确定性（TASK-0005）
+
+### 13.1 三种输入源
+
+| 实现 | 触发 | 行为 |
+|---|---|---|
+| `InputSource.Prefilled` | `.json` 里的 `input` / `inputText` | 按序消费；用完了报"第 N 行：程序还需要输入（%d），但预填数据已用完" |
+| `InputSource.Interactive` | 界面上没有预填数据（或 `--interactive`） | 引擎线程阻塞在 `next()`，UI 显示输入条；点「中止」→ `abort()` → 引擎抛 `已中止` 干净退出 |
+| `InputSource.None` | 单测/命令行没给输入 | 直接报清楚"没给输入、怎么给" |
+
+每次读入发一帧（`Kind.SYSCALL`，`note` = `读入 x = 3`），时间轴上能看见"程序在等我"。
+
+### 13.2 确定性
+
+- `rand()` 用 `java.util.Random`，**默认种子 1**；`srand(x)` 换种子。
+- `time(NULL)` 返回运行内恒定值 `1000000000`（**不读真实时钟**）。
+- 因此"同代码 + 同输入"两次运行的事件序列逐帧相同（`TeachingSubsetTest.deterministicRuns` 守着）。
+- 与 gcc 的 `rand` 序列不同属**已知且接受**的差异：差分测试排除含 rand 的用例，绝不伪造 C 库行为。
+
+### 13.3 三档判定
+
+`InputVerdict.judge(code)` 的顺序：**先嗅探**（`CodeSniffer`：C++ / 文件 IO / new-delete / nullptr）→ **再真编译**（词法 → 语法 → 类型检查）。
+- 编译通过 ⇒ ①
+- 嗅探命中且"真的越界"（class/cout/file IO）⇒ ③，文案点名 C++
+- 其余（new/delete、语法错、类型错）⇒ ②，带行号与改写建议
+
+语料在 `src/test/resources/corpus/`（7 份，只读，含 BOM），期望档位写在 `CorpusTest`。

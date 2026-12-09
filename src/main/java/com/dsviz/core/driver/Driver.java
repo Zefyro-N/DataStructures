@@ -72,16 +72,61 @@ public final class Driver {
         int offset = injectPreamble ? PREAMBLE_LINES : 0;
         String expanded = MacroExpander.expand(src, offset);
         List<Token> tokens = Lexer.lex(expanded, offset);
+        // 先嗅一眼：C++ / 文件 IO 这类"一眼越界"的写法，要在 parse 之前给出准确结论，
+        // 否则用户只会看到"未知的声明 'using'"这种误导性提示（TASK-0005 §三-5 ③）。
+        com.dsviz.core.check.CodeSniffer.Hit hit = com.dsviz.core.check.CodeSniffer.sniff(tokens);
+        if (hit != null) {
+            throw DsvizError.unsupported(hit.line(), hit.col(), hit.reason())
+                    .withHint(hit.advice());
+        }
         Parser.Result parsed = Parser.parse(tokens);
         TypeChecker.Checked checked = TypeChecker.check(parsed);
         return new CompileResult(parsed, checked, expanded);
     }
 
-    private static String compose(String userCode, boolean injectPreamble) {
-        if (!injectPreamble) {
-            return userCode;
+    /**
+     * 只嗅探不编译：给三档判定用（TASK-0005 §三-6）。
+     *
+     * <p>必须在编译<b>之前</b>���为 `#include <iostream>`、`class`、`new` 这类写法一旦进入
+     * 解析器，只会得到"未知的声明"这种误导性提示。
+     */
+    public static com.dsviz.core.check.CodeSniffer.Hit sniff(String userCode) {
+        try {
+            String src = compose(userCode, true);
+            String expanded = MacroExpander.expand(src, PREAMBLE_LINES);
+            return com.dsviz.core.check.CodeSniffer.sniff(Lexer.lex(expanded, PREAMBLE_LINES));
+        } catch (DsvizError e) {
+            String msg = e.getMessage() == null ? "" : e.getMessage();
+            if (msg.contains("iostream") || msg.contains("fstream") || msg.contains("vector")
+                    || msg.contains("cstdio") || msg.contains("cstdlib") || msg.contains("bits/")
+                    || msg.contains("cstring")) {
+                return new com.dsviz.core.check.CodeSniffer.Hit("C++ 头文件",
+                        "这是 C++ 代码（用了 C++ 标准库头文件）。本工具定位是 C 教学子集；"
+                                + "如需演示，可改用等价的 C 结构体 + printf 写法",
+                        "把 <iostream>/<vector> 换成 <stdio.h>/<stdlib.h>/<string.h>",
+                        e.line(), e.col(), true);
+            }
+            return null;
         }
-        return PREAMBLE + userCode;
+    }
+
+    private static String compose(String userCode, boolean injectPreamble) {
+        // 从 Visual Studio / 网页复制来的代码常带 UTF-8 BOM。它必须在这一层剥掉：
+        // 到了注入预置头之后再剥就晚了（BOM 已在源码中间）。
+        String code = stripBom(userCode);
+        if (!injectPreamble) {
+            return code;
+        }
+        return PREAMBLE + code;
+    }
+
+    /** 去掉开头的 U+FEFF（可能重复多个）。 */
+    public static String stripBom(String s) {
+        int i = 0;
+        while (i < s.length() && s.charAt(i) == '\uFEFF') {
+            i++;
+        }
+        return i == 0 ? s : s.substring(i);
     }
 
     // ============================ 运行 ============================
@@ -95,6 +140,15 @@ public final class Driver {
      */
     public static RunResult run(String userCode, boolean injectPreamble, LaunchConfig cfg,
                                 boolean strictBounds) {
+        return run(userCode, injectPreamble, cfg, strictBounds, null);
+    }
+
+    /**
+     * @param input 交互式输入源（UI 传 {@code InputSource.Interactive}）；为 null 时按启动配置的
+     *              {@code input}/{@code inputText} 建预填源，都没有就报"没有提供输入"
+     */
+    public static RunResult run(String userCode, boolean injectPreamble, LaunchConfig cfg,
+                                boolean strictBounds, com.dsviz.core.runtime.InputSource input) {
         TraceRecorder recorder = new TraceRecorder();
         CompileResult compiled;
         try {
@@ -106,6 +160,7 @@ public final class Driver {
 
         Interpreter interp = new Interpreter(new Budget(), recorder, PREAMBLE);
         interp.strictBounds = strictBounds;
+        interp.setInput(input != null ? input : inputSourceOf(cfg));
         if (cfg != null && cfg.viewLayout != null) {
             try {
                 interp.configureView(com.dsviz.core.event.Event.Layout.valueOf(
@@ -137,6 +192,20 @@ public final class Driver {
             return finish(recorder, err, entry, injectPreamble);
         }
         return finish(recorder, null, entry, injectPreamble);
+    }
+
+    /** 没有交互源时：用启动配置里的预填数据；连预填都没有，就明确报"没给输入"。 */
+    private static com.dsviz.core.runtime.InputSource inputSourceOf(LaunchConfig cfg) {
+        if (cfg == null) {
+            return new com.dsviz.core.runtime.InputSource.None();
+        }
+        if (cfg.inputText != null && !cfg.inputText.isBlank()) {
+            return com.dsviz.core.runtime.InputSource.Prefilled.ofText(cfg.inputText);
+        }
+        if (!cfg.inputValues.isEmpty()) {
+            return com.dsviz.core.runtime.InputSource.Prefilled.ofValues(cfg.inputValues);
+        }
+        return new com.dsviz.core.runtime.InputSource.None();
     }
 
     /** 加载内置示例（`samples/<name>.c` + `<name>.json`）。 */

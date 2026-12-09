@@ -49,6 +49,11 @@ public final class DsvizError extends RuntimeException {
                         "若这是教材必备写法，请把它记下来反馈给开发者。");
     }
 
+    /** 换一条更贴切的改写建议（保留类型与位置）。 */
+    public DsvizError withHint(String newHint) {
+        return new DsvizError(kind, line, col, getMessage(), newHint);
+    }
+
     public Kind kind() {
         return kind;
     }

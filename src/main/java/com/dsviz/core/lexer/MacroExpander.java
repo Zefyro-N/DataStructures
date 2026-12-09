@@ -28,9 +28,13 @@ import java.util.Set;
 public final class MacroExpander {
 
     private static final Set<String> WHITELIST_HEADERS = Set.of(
-            "stdio.h", "stdlib.h", "string.h", "math.h", "stddef.h", "stdbool.h");
+            "stdio.h", "stdlib.h", "string.h", "math.h", "stddef.h", "stdbool.h", "time.h");
 
     private MacroExpander() {
+    }
+
+    /** 带参宏：#define NAME(params) body */
+    private record FnMacro(java.util.List<String> params, String body) {
     }
 
     /**
@@ -40,6 +44,7 @@ public final class MacroExpander {
     public static String expand(String src, int lineOffset) {
         String[] lines = src.split("\n", -1);
         Map<String, String> macros = new LinkedHashMap<>();
+        Map<String, FnMacro> fnMacros = new LinkedHashMap<>();
 
         for (int i = 0; i < lines.length; i++) {
             String raw = lines[i];
@@ -70,7 +75,28 @@ public final class MacroExpander {
                     }
                     String macroName = body.substring(0, sp);
                     if (sp < body.length() && body.charAt(sp) == '(') {
-                        throw DsvizError.unsupported(userLine, col + 8, "带参数的宏 #define " + macroName + "(...)");
+                        // 带参宏：#define MAX(a,b) ((a)>(b)?(a):(b))
+                        int close = body.indexOf(')', sp);
+                        if (close < 0) {
+                            throw DsvizError.compile(userLine, col + 8,
+                                    "#define " + macroName + "( 缺少右括号", "写法：#define MAX(a,b) ((a)>(b)?(a):(b))");
+                        }
+                        String[] rawParams = body.substring(sp + 1, close).split(",");
+                        java.util.List<String> ps = new ArrayList<>();
+                        for (String rp : rawParams) {
+                            String t = rp.trim();
+                            if (!t.isEmpty()) {
+                                ps.add(t);
+                            }
+                        }
+                        String value = body.substring(close + 1).strip();
+                        int cm2 = value.indexOf("//");
+                        if (cm2 >= 0) {
+                            value = value.substring(0, cm2).strip();
+                        }
+                        fnMacros.put(macroName, new FnMacro(ps, value));
+                        lines[i] = "";
+                        continue;
                     }
                     String macroValue = body.substring(sp).strip();
                     // 教材里的定义常带行尾注释：#define MAXSIZE 8   // 演示用…
@@ -113,10 +139,11 @@ public final class MacroExpander {
         }
 
         String joined = String.join("\n", lines);
-        if (macros.isEmpty()) {
+        if (macros.isEmpty() && fnMacros.isEmpty()) {
             return joined;
         }
-        return substitute(joined, macros);
+        String once = fnMacros.isEmpty() ? joined : expandFnMacros(joined, fnMacros);
+        return macros.isEmpty() ? once : substitute(once, macros);
     }
 
     /** 在跳过注释与字面量的前提下，替换标识符。 */
@@ -172,6 +199,131 @@ public final class MacroExpander {
             i++;
         }
         return out.toString();
+    }
+
+    /**
+     * 展开带参宏：找 {@code NAME(} 并配对括号取实参，按参数名替换 body。
+     *
+     * <p>实参本身先用中性括号包起来（{@code MAX(a+1,b)} 展开成 {@code ((a+1)>(b)?(a+1):(b))}），
+     * 避免优先级问题；替换时按"整词"匹配，{@code a} 不会把 {@code abc} 里的 a 换掉。
+     */
+    static String expandFnMacros(String src, Map<String, FnMacro> macros) {
+        StringBuilder out = new StringBuilder(src.length() + 64);
+        int i = 0;
+        int n = src.length();
+        while (i < n) {
+            char c = src.charAt(i);
+            if (c == '/' && i + 1 < n && (src.charAt(i + 1) == '/' || src.charAt(i + 1) == '*')) {
+                int end;
+                if (src.charAt(i + 1) == '/') {
+                    end = src.indexOf('\n', i);
+                    end = end < 0 ? n : end;
+                } else {
+                    int e2 = src.indexOf("*/", i + 2);
+                    end = e2 < 0 ? n : e2 + 2;
+                }
+                out.append(src, i, end);
+                i = end;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                int j = i + 1;
+                while (j < n) {
+                    char d = src.charAt(j);
+                    if (d == '\\' && j + 1 < n) {
+                        j += 2;
+                        continue;
+                    }
+                    j++;
+                    if (d == c) {
+                        break;
+                    }
+                }
+                out.append(src, i, Math.min(j, n));
+                i = Math.min(j, n);
+                continue;
+            }
+            if (c == '_' || Character.isLetter(c)) {
+                int start = i;
+                while (i < n && (src.charAt(i) == '_' || Character.isLetterOrDigit(src.charAt(i)))) {
+                    i++;
+                }
+                String word = src.substring(start, i);
+                FnMacro fm = macros.get(word);
+                if (fm != null && i < n && src.charAt(i) == '(') {
+                    int depth = 0;
+                    int j = i;
+                    while (j < n) {
+                        char d = src.charAt(j);
+                        if (d == '(') {
+                            depth++;
+                        } else if (d == ')') {
+                            depth--;
+                            if (depth == 0) {
+                                break;
+                            }
+                        }
+                        j++;
+                    }
+                    String argText = src.substring(i + 1, Math.min(j, n));
+                    java.util.List<String> args = splitArgs(argText);
+                    StringBuilder body = new StringBuilder(fm.body());
+                    for (int k = 0; k < fm.params().size(); k++) {
+                        String actual = k < args.size() ? "(" + args.get(k).trim() + ")" : "";
+                        replaceWord(body, fm.params().get(k), actual);
+                    }
+                    out.append(expandFnMacros(body.toString(), macros));
+                    i = Math.min(j + 1, n);
+                    continue;
+                }
+                out.append(word);
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static java.util.List<String> splitArgs(String text) {
+        java.util.List<String> out = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '(' || c == '[' || c == '{') {
+                depth++;
+            } else if (c == ')' || c == ']' || c == '}') {
+                depth--;
+            } else if (c == ',' && depth == 0) {
+                out.add(text.substring(start, i));
+                start = i + 1;
+            }
+        }
+        if (!text.isEmpty()) {
+            out.add(text.substring(start));
+        }
+        return out;
+    }
+
+    private static void replaceWord(StringBuilder sb, String word, String value) {
+        int i = 0;
+        while (i <= sb.length() - word.length()) {
+            int at = sb.indexOf(word, i);
+            if (at < 0) {
+                return;
+            }
+            boolean leftOk = at == 0 || !(Character.isLetterOrDigit(sb.charAt(at - 1)) || sb.charAt(at - 1) == '_');
+            int after = at + word.length();
+            boolean rightOk = after >= sb.length()
+                    || !(Character.isLetterOrDigit(sb.charAt(after)) || sb.charAt(after) == '_');
+            if (leftOk && rightOk) {
+                sb.replace(at, after, value);
+                i = at + value.length();
+            } else {
+                i = at + word.length();
+            }
+        }
     }
 
     private static String expandOnce(String text, Map<String, String> macros, int depth) {

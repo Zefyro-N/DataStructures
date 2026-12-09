@@ -38,6 +38,10 @@ public final class LaunchConfig {
     public final String viewLayout;
     /** 逻辑视图的根变量名（如 T、L、G），可为 null。 */
     public final String viewRoot;
+    /** 预填输入（{@code "input": ["1","30"]}）：按序消费，一项 = 一次 scanf 读入。 */
+    public final List<String> inputValues;
+    /** 预填输入（{@code "inputText": "1 30 5"}）：整段文本按空白切分。 */
+    public final String inputText;
 
     public LaunchConfig(String entry, Map<String, JsonNode> args, String raw) {
         this(entry, args, raw, null, null);
@@ -45,11 +49,24 @@ public final class LaunchConfig {
 
     public LaunchConfig(String entry, Map<String, JsonNode> args, String raw,
                         String viewLayout, String viewRoot) {
+        this(entry, args, raw, viewLayout, viewRoot, List.of(), null);
+    }
+
+    public LaunchConfig(String entry, Map<String, JsonNode> args, String raw,
+                        String viewLayout, String viewRoot,
+                        List<String> inputValues, String inputText) {
         this.entry = entry;
         this.args = args;
         this.raw = raw;
         this.viewLayout = viewLayout;
         this.viewRoot = viewRoot;
+        this.inputValues = inputValues == null ? List.of() : List.copyOf(inputValues);
+        this.inputText = inputText;
+    }
+
+    /** 有没有预填输入。 */
+    public boolean hasInput() {
+        return !inputValues.isEmpty() || (inputText != null && !inputText.isBlank());
     }
 
     public static LaunchConfig parse(String json) {
@@ -76,7 +93,16 @@ public final class LaunchConfig {
             } else if (view.isTextual()) {
                 layout = view.asText();
             }
-            return new LaunchConfig(entry, args, json, layout, rootVar);
+            // 预填输入：input 是数组（一项 = 一次读入），inputText 是整段文本
+            List<String> inputValues = new ArrayList<>();
+            JsonNode in = root.path("input");
+            if (in.isArray()) {
+                in.forEach(n -> inputValues.add(n.isTextual() ? n.asText() : n.asText()));
+            } else if (in.isTextual()) {
+                inputValues.add(in.asText());
+            }
+            String inputText = root.path("inputText").asText(null);
+            return new LaunchConfig(entry, args, json, layout, rootVar, inputValues, inputText);
         } catch (IOException e) {
             throw DsvizError.compile(0, 0, "启动配置不是合法 JSON：" + e.getMessage(),
                     "检查逗号、引号与大括号是否配对。");
@@ -110,5 +136,10 @@ public final class LaunchConfig {
     /** 空配置：只用于「有 main」的情形。 */
     public static LaunchConfig none() {
         return new LaunchConfig(null, Map.of(), "{}", null, null);
+    }
+
+    /** 带预填输入的配置（测试与无人值守截图用）。 */
+    public static LaunchConfig withInput(String entry, List<String> values) {
+        return new LaunchConfig(entry, Map.of(), "{}", null, null, values, null);
     }
 }

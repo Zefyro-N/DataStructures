@@ -68,7 +68,8 @@ public class MainApp extends javafx.application.Application {
             "bst-create", "bst-search", "bst-delete", "avl-rotate",
             "seq-search", "hash-linear", "hash-chain",
             "sort-insert", "sort-bininsert", "sort-bubble", "sort-quick",
-            "sort-select", "sort-heap", "sort-merge");
+            "sort-select", "sort-heap", "sort-merge",
+            "sort-demo-interactive");
 
     private final Player player = new Player();
     private int pendingFrame = 0;   // --frame=N 指定的目标帧（结果回来后再跳）
@@ -90,6 +91,21 @@ public class MainApp extends javafx.application.Application {
     private Label status;
     private Slider seek;
     private Label counter;
+    /** 交互输入条：引擎在等 scanf 时出现。 */
+    private javafx.scene.layout.HBox inputBar;
+    private Label inputPrompt;
+    private javafx.scene.control.TextField inputField;
+    private Button inputAbort;
+    private com.dsviz.core.runtime.InputSource.Interactive liveInput;
+    /** --interactive：忽略配置里的预填数据，强制走交互输入（截图/演示用）。 */
+    private boolean forceInteractive;
+    /** 最近一次载入的示例/配置里带的预填输入（run() 重建配置时要带上，否则会丢）。 */
+    private java.util.List<String> sampleInput = java.util.List.of();
+    private String sampleInputText;
+    /** 三档判定角标。 */
+    private Label verdictLabel;
+    private final javafx.animation.PauseTransition verdictDebounce =
+            new javafx.animation.PauseTransition(javafx.util.Duration.millis(500));
     private Button playBtn;
     private BorderPane root;
 
@@ -119,6 +135,7 @@ public class MainApp extends javafx.application.Application {
 
         loadSample(SAMPLES.get(0));
         sampleBox.setValue(SAMPLES.get(0));
+        forceInteractive = getParameters().getRaw().contains("--interactive");
         // --sample=bitree-inorder 之类的参数：方便截图取证 / 批量验证
         for (String a : getParameters().getRaw()) {
             if (a.startsWith("--sample=")) {
@@ -145,6 +162,9 @@ public class MainApp extends javafx.application.Application {
             for (String a : getParameters().getRaw()) {
                 if (a.startsWith("--frame=")) {
                     jumpToFrame(Integer.parseInt(a.substring("--frame=".length())));
+                }
+                if (a.equals("--abort-probe")) {
+                    javafx.application.Platform.runLater(this::runAbortProbe);
                 }
             }
         });
@@ -210,6 +230,10 @@ public class MainApp extends javafx.application.Application {
 
     private Region buildCenter() {
         editor = new EditorPane();
+        verdictDebounce.setOnFinished(e -> runVerdict());
+        editor.codeArea().textProperty().addListener((o, a, b) -> {
+            verdictDebounce.playFromStart();
+        });
 
         TitledPane preamble = new TitledPane("教材预置头（自动注入，可关闭）", readonly(Driver.preamble(), 9));
         preamble.setExpanded(false);
@@ -305,10 +329,48 @@ public class MainApp extends javafx.application.Application {
         noteText = new Label("—");
         noteText.setWrapText(true);
         noteText.setStyle("-fx-font-size: 12.5px;");
-        HBox noteBar = new HBox(8, noteIndex, noteText);
+        verdictLabel = new Label("");
+        verdictLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #1A4AA8;"
+                + " -fx-padding: 0 0 0 12;");
+        verdictLabel.setMinWidth(120);
+        HBox noteBar = new HBox(8, noteIndex, noteText, verdictLabel);
         noteBar.setAlignment(Pos.CENTER_LEFT);
         noteBar.getStyleClass().add("note-bar");
         HBox.setHgrow(noteText, Priority.ALWAYS);
+
+        // 交互输入条（默认不占位）：引擎等 scanf 时出现
+        inputPrompt = new Label("等待输入");
+        inputPrompt.setStyle("-fx-font-size: 12.5px; -fx-text-fill: #1A4AA8;");
+        inputField = new javafx.scene.control.TextField();
+        inputField.setPrefWidth(180);
+        Button inputSend = new Button("提交");
+        inputSend.setDefaultButton(false);
+        inputAbort = new Button("中止");
+        inputBar = new javafx.scene.layout.HBox(8, inputPrompt, inputField, inputSend, inputAbort);
+        inputBar.setAlignment(Pos.CENTER_LEFT);
+        inputBar.setPadding(new javafx.geometry.Insets(4, 8, 4, 8));
+        inputBar.setStyle("-fx-background-color: #EAF1FE; -fx-border-color: #C8D5E6;");
+        inputBar.setVisible(false);
+        inputBar.setManaged(false);
+        javafx.scene.layout.HBox.setHgrow(inputField, Priority.ALWAYS);
+        Runnable submit = () -> {
+            if (liveInput == null) {
+                return;
+            }
+            String v = inputField.getText();
+            inputField.clear();
+            hideInputBar();
+            liveInput.feed(v);
+        };
+        inputSend.setOnAction(e -> submit.run());
+        inputField.setOnAction(e -> submit.run());     // 直接回车也能提交
+        inputAbort.setOnAction(e -> {
+            if (liveInput != null) {
+                liveInput.abort();
+            }
+            hideInputBar();
+            setStatus("已中止");
+        });
 
         Button first = new Button("⏮");
         first.setOnAction(e -> {
@@ -357,7 +419,7 @@ public class MainApp extends javafx.application.Application {
         status = new Label("就绪");
         status.getStyleClass().add("status-bar");
 
-        return new VBox(noteBar, controls, status);
+        return new VBox(noteBar, inputBar, controls, status);
     }
 
     // ============================ 示例与运行 ============================
@@ -369,6 +431,8 @@ public class MainApp extends javafx.application.Application {
             LaunchConfig cfg = LaunchConfig.parse(json);
             entryBox.setValue(cfg.entry);
             argsArea.setText(prettyArgs(cfg));
+            sampleInput = cfg.inputValues;
+            sampleInputText = cfg.inputText;
             setStatus("已载入示例 " + name);
         } catch (RuntimeException ex) {
             setStatus("示例载入失败：" + ex.getMessage());
@@ -411,8 +475,12 @@ public class MainApp extends javafx.application.Application {
         String args = argsArea == null ? null : argsArea.getText();
         try {
             if (entry != null && !entry.isBlank()) {
-                cfg = LaunchConfig.parse("{\"entry\":\"" + entry + "\",\"args\":"
-                        + (args == null || args.isBlank() ? "{}" : args.trim()) + "}");
+                String json = "{\"entry\":\"" + entry + "\",\"args\":"
+                        + (args == null || args.isBlank() ? "{}" : args.trim()) + "}";
+                LaunchConfig base = LaunchConfig.parse(json);
+                // 把示例自带的预填输入带上（rand/scanf 的示例多半靠它无人值守跑完）
+                cfg = new LaunchConfig(base.entry, java.util.Map.of(), base.raw(),
+                        base.viewLayout, base.viewRoot, sampleInput, sampleInputText);
             } else {
                 cfg = LaunchConfig.none();
             }
@@ -420,19 +488,129 @@ public class MainApp extends javafx.application.Application {
             showError(e);
             return;
         }
+        if (forceInteractive && cfg != null) {
+            // 强制交互：把预填数据清掉，让引擎真的去等输入
+            cfg = new LaunchConfig(cfg.entry, java.util.Map.of(), cfg.raw(),
+                    cfg.viewLayout, cfg.viewRoot, java.util.List.of(), null);
+        }
         LaunchConfig finalCfg = cfg;
+        // 交互输入：引擎线程在 scanf 处阻塞，UI 这里显示输入条（TASK-0005 §三-1 模式 1）
+        final com.dsviz.core.runtime.InputSource.Interactive interactive =
+                new com.dsviz.core.runtime.InputSource.Interactive();
+        liveInput = interactive;
+        interactive.setOnWaiting(() -> javafx.application.Platform.runLater(
+                () -> showInputBar("等待输入（第 " + interactive.pendingLine()
+                        + " 行，格式 " + interactive.pendingWhat() + "）")));
+        // 有预填数据就交给引擎按序消费（无人值守可复现）；没有才走交互等待
+        final com.dsviz.core.runtime.InputSource inputForRun =
+                (!forceInteractive && finalCfg != null && finalCfg.hasInput()) ? null : interactive;
         var task = new javafx.concurrent.Task<Driver.RunResult>() {
             @Override
             protected Driver.RunResult call() {
-                return Driver.run(code, inject, finalCfg, strictBounds.isSelected());
+                return Driver.run(code, inject, finalCfg, strictBounds.isSelected(), inputForRun);
             }
         };
-        task.setOnSucceeded(e -> showResult(task.getValue()));
-        task.setOnFailed(e -> setStatus("运行失败：" + task.getException()));
+        task.setOnSucceeded(e -> {
+            hideInputBar();
+            liveInput = null;
+            showResult(task.getValue());
+        });
+        task.setOnFailed(e -> {
+            hideInputBar();
+            liveInput = null;
+            setStatus("运行失败：" + task.getException());
+        });
         Thread th = new Thread(task, "dsviz-engine");
         th.setDaemon(true);
         th.start();
         setStatus("正在执行…（引擎在后台线程，界面不会冻结）");
+    }
+
+    /**
+     * 三档判定（TASK-0005 §三-6）：粘入/改成什么就判什么，500 ms 防抖，后台线程算。
+     *
+     * <p>纯静态、不执行用户代码，所以不会因为示例死循环而卡住界面。
+     */
+    private void runVerdict() {
+        String code = editor.getText();
+        if (code == null || code.isBlank()) {
+            verdictLabel.setText("");
+            return;
+        }
+        var task = new javafx.concurrent.Task<com.dsviz.core.driver.InputVerdict.Verdict>() {
+            @Override
+            protected com.dsviz.core.driver.InputVerdict.Verdict call() {
+                return com.dsviz.core.driver.InputVerdict.judge(code, injectHeader.isSelected());
+            }
+        };
+        task.setOnSucceeded(e -> {
+            var v = task.getValue();
+            verdictLabel.setText(v.badge());
+            verdictLabel.setTooltip(new javafx.scene.control.Tooltip(
+                    com.dsviz.core.driver.InputVerdict.describe(v)));
+            verdictLabel.setStyle("-fx-font-size: 11.5px; -fx-padding: 0 0 0 12; -fx-text-fill: "
+                    + switch (v.tier()) {
+                        case READY -> "#17864F";
+                        case NEEDS_ADAPT -> "#B06B00";
+                        case OUT_OF_SCOPE -> "#C0261C";
+                    } + ";");
+        });
+        Thread th = new Thread(task, "dsviz-verdict");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    /**
+     * {@code --abort-probe}：界面级验证「等输入时点中止，引擎线程干净退出、界面不僵死」。
+     *
+     * <p>做法：等 1.2 s（此时引擎肯定卡在 scanf 上），调用与「中止」按钮完全相同的方法，
+     * 再等 1 s 检查界面是否还能正常刷新，最后把结论写到 target/abort.txt。
+     */
+    private void runAbortProbe() {
+        StringBuilder log = new StringBuilder();
+        new Thread(() -> {
+            try {
+                Thread.sleep(1200);
+                javafx.application.Platform.runLater(() -> {
+                    log.append("inputBarVisible=").append(inputBar.isVisible()).append('\n');
+                    log.append("status=").append(status.getText()).append('\n');
+                    if (liveInput != null) {
+                        liveInput.abort();      // 与「中止」按钮同一条路径
+                    }
+                    hideInputBar();
+                });
+                Thread.sleep(1000);
+                javafx.application.Platform.runLater(() -> {
+                    log.append("afterAbort_inputBarVisible=").append(inputBar.isVisible()).append('\n');
+                    log.append("afterAbort_status=").append(status.getText()).append('\n');
+                    // 界面还活着：能继续渲染
+                    renderCurrent();
+                    log.append("ui_alive=true\n");
+                    try {
+                        java.nio.file.Files.writeString(
+                                java.nio.file.Path.of("target", "abort.txt"), log.toString());
+                    } catch (java.io.IOException ignore) {
+                        // 写不出来就算了
+                    }
+                });
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }, "dsviz-abort-probe").start();
+    }
+
+    /** 显示输入条（在 FX 线程调用）。 */
+    private void showInputBar(String prompt) {
+        inputPrompt.setText(prompt);
+        inputBar.setVisible(true);
+        inputBar.setManaged(true);
+        inputField.requestFocus();
+        setStatus("运行中 / 等待输入…");
+    }
+
+    private void hideInputBar() {
+        inputBar.setVisible(false);
+        inputBar.setManaged(false);
     }
 
     private void showResult(Driver.RunResult r) {

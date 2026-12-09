@@ -65,10 +65,20 @@ public final class TypeChecker {
         }
     }
 
-    private static final Set<String> BUILTINS = Set.of("printf", "malloc", "free", "sizeof");
+    /** 内建函数（TASK-0005 起含 scanf / rand / srand / time / string.h 五函数）。 */
+    private static final Set<String> BUILTINS = Set.of(
+            "printf", "malloc", "free", "sizeof",
+            "scanf", "rand", "srand", "time",
+            "strlen", "strcpy", "strcmp", "strcat", "memset",
+            "getchar", "putchar");
+    /**
+     * 永久不支持、且要给出准确原因的库函数。
+     *
+     * <p>注意：{@code rand/srand/scanf/time} 已在 TASK-0005 转正，不再在这里。
+     */
     private static final Set<String> BANNED = Set.of(
-            "system", "fopen", "fclose", "fread", "fwrite", "exit", "rand", "srand",
-            "scanf", "gets", "puts", "exec", "fork", "remove", "rename", "time");
+            "system", "fopen", "fclose", "fread", "fwrite", "fprintf", "fscanf", "exit",
+            "gets", "puts", "exec", "fork", "remove", "rename", "getch");
 
     private final Map<String, Ast.FuncDecl> funcs = new LinkedHashMap<>();
     private final List<Ast.VarDecl> globals = new ArrayList<>();
@@ -247,7 +257,9 @@ public final class TypeChecker {
         }
         if (v.type instanceof CType.Ptr p && p.base instanceof CType.Func) {
             throw DsvizError.unsupported(v.line, v.col,
-                    "局部函数指针变量（只支持全局函数指针变量与函数名作为实参）");
+                    "局部函数指针变量（只支持全局函数指针变量与函数名作为实参）")
+                    .withHint("把函数指针变量挪到全局，或者直接把函数名当实参传，"
+                            + "例如 PreOrderTraverse(T, PrintElement);");
         }
         if (v.init != null) {
             if (v.init instanceof Ast.InitList il) {
@@ -296,6 +308,18 @@ public final class TypeChecker {
         if (!il.items.isEmpty()) {
             requireAssignable(target, typeOf(il.items.get(0)), il.items.get(0), where + " 的初始值类型不符");
         }
+    }
+
+    /** 复合赋值对应的二元运算符（{@code <<=} 要取两位，不能只取第一个字符）。 */
+    public static String compoundBinary(String op) {
+        return switch (op) {
+            case "<<=" -> "<<";
+            case ">>=" -> ">>";
+            case "&=" -> "&";
+            case "|=" -> "|";
+            case "^=" -> "^";
+            default -> op.substring(0, 1);
+        };
     }
 
     private void checkMissingReturn(Ast.FuncDecl f) {
@@ -480,7 +504,7 @@ public final class TypeChecker {
             CType target = typeOf(a.target);
             CType value = typeOf(a.value);
             if (!a.op.equals("=")) {
-                String bin = a.op.substring(0, 1);
+                String bin = compoundBinary(a.op);
                 if (!target.isNumeric() && !(target instanceof CType.Ptr)) {
                     throw DsvizError.compile(a.line, a.col,
                             target.display() + " 不支持 " + a.op, null);
@@ -499,7 +523,7 @@ public final class TypeChecker {
             if (c.callee instanceof Ast.Ident id) {
                 if (BANNED.contains(id.name)) {
                     throw DsvizError.unsupported(id.line, id.col,
-                            "调用 " + id.name + "()（不在白名单内：只提供 printf / malloc / free）");
+                            "调用 " + id.name + "()（本工具不做文件 IO / 系统调用）");
                 }
                 if (BUILTINS.contains(id.name) && scope.find(id.name) == null) {
                     for (Ast.Expr a : c.args) {

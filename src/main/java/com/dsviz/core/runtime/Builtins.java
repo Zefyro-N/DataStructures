@@ -17,8 +17,15 @@ final class Builtins {
     private Builtins() {
     }
 
+    /** 内建函数名（含 TASK-0005 扩充的输入/随机/字符串）。 */
+    private static final java.util.Set<String> NAMES = java.util.Set.of(
+            "printf", "malloc", "free",
+            "scanf", "rand", "srand", "time",
+            "strlen", "strcpy", "strcmp", "strcat", "memset",
+            "getchar", "putchar");
+
     static boolean isName(String name) {
-        return name.equals("printf") || name.equals("malloc") || name.equals("free");
+        return NAMES.contains(name);
     }
 
     static Value call(Interpreter interp, String name, Ast.Call c) {
@@ -26,6 +33,17 @@ final class Builtins {
             case "printf" -> interp.doPrintf(c);
             case "malloc" -> interp.doMalloc(c);
             case "free" -> interp.doFree(c);
+            case "scanf" -> interp.doScanf(c);
+            case "rand" -> interp.doRand(c);
+            case "srand" -> interp.doSrand(c);
+            case "time" -> interp.doTime(c);
+            case "strlen" -> interp.doStrlen(c);
+            case "strcpy" -> interp.doStrcpy(c);
+            case "strcmp" -> interp.doStrcmp(c);
+            case "strcat" -> interp.doStrcat(c);
+            case "memset" -> interp.doMemset(c);
+            case "getchar" -> interp.doGetchar(c);
+            case "putchar" -> interp.doPutchar(c);
             default -> throw new IllegalStateException("未知内建函数 " + name);
         };
     }

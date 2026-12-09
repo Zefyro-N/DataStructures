@@ -74,6 +74,11 @@ public final class Lexer {
      * @param lineOffset 预置头占用的行数（用户代码第 1 行 = src 的第 lineOffset+1 行）
      */
     public static List<Token> lex(String src, int lineOffset) {
+        // 从 Visual Studio / 网页复制来的代码常带 UTF-8 BOM（U+FEFF）。
+        // 它既不是空白也不是标识符，以前会报"无法识别的字符 '?'"——学生完全看不懂。
+        if (!src.isEmpty() && src.charAt(0) == '\uFEFF') {
+            src = src.substring(1);
+        }
         return new Lexer(src, lineOffset).run();
     }
 
@@ -343,23 +348,34 @@ public final class Lexer {
             }
             case '<' -> {
                 if (n == '=') { two(); return Token.of(TokenKind.LE, "<=", l, c0); }
-                if (n == '<') { two(); return Token.of(TokenKind.SHL, "<<", l, c0); }
+                if (n == '<') {
+                    if (peek(2) == '=') { twoPlus(); return Token.of(TokenKind.SHL_ASSIGN, "<<=", l, c0); }
+                    two(); return Token.of(TokenKind.SHL, "<<", l, c0);
+                }
                 one(); return Token.of(TokenKind.LT, "<", l, c0);
             }
             case '>' -> {
                 if (n == '=') { two(); return Token.of(TokenKind.GE, ">=", l, c0); }
-                if (n == '>') { two(); return Token.of(TokenKind.SHR, ">>", l, c0); }
+                if (n == '>') {
+                    if (peek(2) == '=') { twoPlus(); return Token.of(TokenKind.SHR_ASSIGN, ">>=", l, c0); }
+                    two(); return Token.of(TokenKind.SHR, ">>", l, c0);
+                }
                 one(); return Token.of(TokenKind.GT, ">", l, c0);
             }
             case '&' -> {
                 if (n == '&') { two(); return Token.of(TokenKind.AND_AND, "&&", l, c0); }
+                if (n == '=') { two(); return Token.of(TokenKind.AND_ASSIGN, "&=", l, c0); }
                 one(); return Token.of(TokenKind.AMP, "&", l, c0);
             }
             case '|' -> {
                 if (n == '|') { two(); return Token.of(TokenKind.OR_OR, "||", l, c0); }
+                if (n == '=') { two(); return Token.of(TokenKind.OR_ASSIGN, "|=", l, c0); }
                 one(); return Token.of(TokenKind.PIPE, "|", l, c0);
             }
-            case '^' -> { one(); return Token.of(TokenKind.CARET, "^", l, c0); }
+            case '^' -> {
+                if (n == '=') { two(); return Token.of(TokenKind.XOR_ASSIGN, "^=", l, c0); }
+                one(); return Token.of(TokenKind.CARET, "^", l, c0);
+            }
             case '~' -> { one(); return Token.of(TokenKind.TILDE, "~", l, c0); }
             case '.' -> {
                 if (n == '.' && peek(2) == '.') {
@@ -386,6 +402,10 @@ public final class Lexer {
 
     private void one() {
         advance();
+    }
+
+    private void twoPlus() {
+        advance(); advance(); advance();
     }
 
     private void two() {

@@ -5,5 +5,6 @@ typedef int ElemType;
 #define ERROR 0
 #define OVERFLOW -2
 #define MAXSIZE 20
+#define NULL 0          /* 空指针；教材 return NULL; 要用它 */
 #define TRUE 1
 #define FALSE 0
