@@ -1,0 +1,5 @@
+{
+  "entry": "RotateDemo",
+  "args": {},
+  "view": { "layout": "TREE", "root": "a" }
+}

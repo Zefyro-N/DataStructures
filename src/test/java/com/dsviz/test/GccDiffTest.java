@@ -88,4 +88,33 @@ class GccDiffTest {
                 }
                 """);
     }
+
+    @Test
+    @DisplayName("差分 3：逗号表达式（教材 for (p = HT+1, i = 1; …; ++i, ++p, ++w) 的写法）")
+    void commaExpression() throws Exception {
+        diff("diff3", """
+                #include <stdio.h>
+                int w[4] = {5, 7, 2, 3};
+                int ht[8];
+                void fill() {
+                    int *p;
+                    int *wp = &w[0];
+                    int i;
+                    for (p = &ht[1], i = 1; i <= 4; ++i, ++p, ++wp) {
+                        *p = *wp * 2;
+                    }
+                }
+                int main() {
+                    int i;
+                    int sum = 0;
+                    fill();
+                    for (i = 1; i <= 4; i++) sum = sum + ht[i];
+                    printf("%d %d %d %d %d\\n", ht[1], ht[2], ht[3], ht[4], sum);
+                    int k = 0, j = 0;
+                    for (i = 0, j = 10; i < 3; ++i, --j, k++) { }
+                    printf("%d %d %d\\n", i, j, k);
+                    return 0;
+                }
+                """);
+    }
 }

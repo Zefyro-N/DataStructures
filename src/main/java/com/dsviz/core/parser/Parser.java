@@ -126,14 +126,14 @@ public final class Parser {
         // 全局变量（可多个，逗号分隔）
         Ast.Expr init = null;
         if (match(TokenKind.ASSIGN)) {
-            init = parseExpr();
+            init = parseInitializer();
         }
         unit.decls.add(new Ast.VarDecl(d.line, d.col, d.name, d.type, init));
         while (match(TokenKind.COMMA)) {
             Declarator d2 = parseDeclarator(base);
             Ast.Expr init2 = null;
             if (match(TokenKind.ASSIGN)) {
-                init2 = parseExpr();
+                init2 = parseInitializer();
             }
             unit.decls.add(new Ast.VarDecl(d2.line, d2.col, d2.name, d2.type, init2));
         }
@@ -451,7 +451,7 @@ public final class Parser {
             Declarator d = parseDeclarator(base);
             Ast.Expr init = null;
             if (match(TokenKind.ASSIGN)) {
-                init = parseExpr();
+                init = parseInitializer();
             }
             decls.add(new Ast.VarDecl(d.line, d.col, d.name, d.type, init));
         } while (match(TokenKind.COMMA));
@@ -762,6 +762,33 @@ public final class Parser {
                 return e;
             }
         }
+    }
+
+    /**
+     * 初始化器：要么普通表达式，要么花括号列表 {@code {a, b, c}}（可嵌套）。
+     *
+     * <p>教材里的数组几乎都是 {@code int a[8] = {5, 2, 8, ...};} 这种写法，
+     * 不认花括号就只能把示例写成逐条赋值。
+     */
+    private Ast.Expr parseInitializer() {
+        if (!check(TokenKind.LBRACE)) {
+            return parseExpr();
+        }
+        Token lb = advance();
+        List<Ast.Expr> items = new ArrayList<>();
+        if (!check(TokenKind.RBRACE)) {
+            while (true) {
+                items.add(parseInitializer());
+                if (!match(TokenKind.COMMA)) {
+                    break;
+                }
+                if (check(TokenKind.RBRACE)) {     // 允许末尾多余逗号
+                    break;
+                }
+            }
+        }
+        expect(TokenKind.RBRACE, "初始化列表缺少 }");
+        return new Ast.InitList(lb.line(), lb.col(), items);
     }
 
     /** 表达式序列（逗号表达式）：{@code a, b, c}。只在 for 头里使用。 */

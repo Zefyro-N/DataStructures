@@ -64,7 +64,11 @@ public class MainApp extends javafx.application.Application {
             "matrix2d", "symmatrix", "sparse", "sparse-transpose",
             "bitree-preorder", "bitree-inorder", "bitree-postorder", "bitree-level",
             "bitree-visit", "threaded", "trilist", "seqtree", "huffman",
-            "mgraph-dfs", "mgraph-bfs", "algraph-dfs", "algraph-bfs");
+            "mgraph-dfs", "mgraph-bfs", "algraph-dfs", "algraph-bfs",
+            "bst-create", "bst-search", "bst-delete", "avl-rotate",
+            "seq-search", "hash-linear", "hash-chain",
+            "sort-insert", "sort-bininsert", "sort-bubble", "sort-quick",
+            "sort-select", "sort-heap", "sort-merge");
 
     private final Player player = new Player();
     private int pendingFrame = 0;   // --frame=N 指定的目标帧（结果回来后再跳）
@@ -234,8 +238,16 @@ public class MainApp extends javafx.application.Application {
 
         BorderPane right = new BorderPane();
         right.setCenter(views);
-        right.setRight(callView);
+        // 调用栈套滚动条：递归深度大了就滚，不再把帧压缩到看不见（TASK-0004 §三-6-2）
+        javafx.scene.control.ScrollPane callScroll = new javafx.scene.control.ScrollPane(callView);
+        callScroll.setFitToWidth(true);
+        callScroll.setHbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.NEVER);
+        callScroll.setVbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        callScroll.setStyle("-fx-background-color: white;");
+        right.setRight(callScroll);
         right.setMinWidth(220);
+        callScroll.setPrefWidth(184);
+        callScroll.setMinWidth(156);
         callView.setPrefWidth(178);
         callView.setMinWidth(150);
 

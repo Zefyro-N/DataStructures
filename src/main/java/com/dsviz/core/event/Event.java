@@ -34,8 +34,10 @@ public record Event(int seq, int line, int col, Kind kind,
         TREE,
         /** 图 */
         GRAPH,
-        /** 二维表格（矩阵 / 邻接矩阵 / 二维数组） */
+        /** 二维表格（矩阵 / 邻接矩阵 / 二维数组 / 三元组表） */
         GRID,
+        /** 条形图（排序 / 查找用的一维数组，柱高 = 数值） */
+        BARS,
         /** 无法推断，不画 */
         NONE
     }
@@ -53,7 +55,13 @@ public record Event(int seq, int line, int col, Kind kind,
         public static final Logic EMPTY = new Logic(Layout.NONE, List.of(), List.of(), List.of(), "");
     }
 
-    /** 逻辑结点。{@code state}: normal / active / done / dim / dead。 */
+    /**
+     * 逻辑结点。
+     *
+     * <p>{@code state} 取值：{@code normal}（未处理）/ {@code active}（当前正在看它，如比较中）/
+     * {@code swap}（本帧刚被写入，如交换中）/ {@code done}（已在最终位置，仅 BARS 与 visited 用）/ {@code dim}。
+     * 所有取值都来自执行事实（写入/读取/位置判定），视图不得自行推断。
+     */
     public record Node(String id, String label, String sub, String state) {
     }
 

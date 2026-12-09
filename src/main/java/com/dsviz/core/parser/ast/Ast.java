@@ -317,6 +317,21 @@ public final class Ast {
     }
 
     /**
+     * 初始化列表 {@code {a, b, c}}（数组 / 结构体的花括号初值）。
+     *
+     * <p>不做“表达式求值”意义上的值：它只出现在声明里，由声明处按目标类型逐元素写入内存。
+     * 支持嵌套（{@code {{1,2},{3,4}}}）、支持短于长度（其余补 0）。
+     */
+    public static final class InitList extends Expr {
+        public final List<Expr> items;
+
+        public InitList(int line, int col, List<Expr> items) {
+            super(line, col);
+            this.items = items;
+        }
+    }
+
+    /**
      * 逗号表达式 {@code a, b}（教材的 for 头常用，例如
      * {@code for (p = HT + 1, i = 1; i <= n; ++i, ++p)}）。
      *

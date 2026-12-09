@@ -32,6 +32,8 @@ public final class LogicView extends Pane {
     private static final Color BOX_BG_DONE = Color.web("#DCF5E7");
     private static final Color BOX_LINE_DONE = Color.web("#17864F");
     private static final Color BOX_BG_DIM = Color.web("#F3F6FA");
+    private static final Color BOX_LINE_SWAP = Color.web("#C0261C");
+    private static final Color BOX_BG_SWAP = Color.web("#FFDFDC");
     private static final Color TEXT = Color.web("#1F2C3D");
     private static final Color TEXT_DIM = Color.web("#9AA7B8");
     private static final Color SUB = Color.web("#93A3B8");
@@ -45,6 +47,11 @@ public final class LogicView extends Pane {
     private static final Color CAPTION = Color.web("#8496AB");
     private static final Color GRID_LINE = Color.web("#CDD9E8");
     private static final Color GRID_HDR = Color.web("#8496AB");
+    private static final Color BAR_NORMAL = Color.web("#B9C7D8");
+    private static final Color BAR_ACTIVE = Color.web("#F2C230");
+    private static final Color BAR_SWAP = Color.web("#E2453C");
+    private static final Color BAR_DONE = Color.web("#35A46A");
+    private static final Color BAR_EDGE = Color.web("#7C8CA0");
 
     private static final Font F_MAIN = Font.font("Consolas", 13);
     private static final Font F_SUB = Font.font("Consolas", 9);
@@ -54,6 +61,7 @@ public final class LogicView extends Pane {
 
     private final Canvas canvas = new Canvas();
     private Event.Logic logic = Event.Logic.EMPTY;
+    private List<Event.StatView> stats = List.of();
 
     public LogicView() {
         getChildren().add(canvas);
@@ -66,6 +74,7 @@ public final class LogicView extends Pane {
 
     public void render(Event e) {
         this.logic = e == null ? Event.Logic.EMPTY : e.logic();
+        this.stats = e == null || e.stats() == null ? List.of() : e.stats();
         redraw();
     }
 
@@ -99,6 +108,7 @@ public final class LogicView extends Pane {
             case TREE -> drawTree(g, L, w, h);
             case GRAPH -> drawGraph(g, L, w, h);
             case GRID -> drawGrid(g, L, w, h);
+            case BARS -> drawBars(g, L, w, h);
             case VLIST -> drawList(g, L, w, h, true);
             default -> drawList(g, L, w, h, false);
         }
@@ -214,6 +224,11 @@ public final class LogicView extends Pane {
                 line = BOX_LINE_DONE;
                 fill = BOX_BG_DONE;
             }
+            case "swap" -> {
+                line = BOX_LINE_SWAP;
+                fill = BOX_BG_SWAP;
+                lw = 2.2;
+            }
             case "dim" -> {
                 fill = BOX_BG_DIM;
                 txt = TEXT_DIM;
@@ -265,6 +280,122 @@ public final class LogicView extends Pane {
         }
     }
 
+    // ============================ BARS（排序 / 查找） ============================
+
+    /**
+     * 条形图：柱高 = 数值线性映射，柱上数值、柱下下标，四色状态 + 游标标注 + 角上计数。
+     *
+     * <p>状态色与引擎给的 {@code Node.state} 一一对应，视图不改判任何状态。
+     */
+    private void drawBars(GraphicsContext g, Event.Logic L, double w, double h) {
+        List<Event.Node> nodes = L.nodes();
+        int n = nodes.size();
+        if (n == 0) {
+            g.setFont(F_CAP);
+            g.setFill(CAPTION);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.fillText("（还没有可画的数组）", w / 2, h / 2);
+            return;
+        }
+        int max = Integer.MIN_VALUE;
+        int min = Integer.MAX_VALUE;
+        int[] vals = new int[n];
+        for (int i = 0; i < n; i++) {
+            int v = parseInt(nodes.get(i).label());
+            vals[i] = v;
+            max = Math.max(max, v);
+            min = Math.min(min, v);
+        }
+        double top = 62;                 // 给游标标注留出位置
+        double bottom = 34;              // 下标标签
+        double plotH = Math.max(40, h - top - bottom - 12);
+        double slot = (w - 24) / n;
+        double bw = Math.max(6, Math.min(48, slot * 0.62));
+        double baseY = top + plotH;
+        int span = Math.max(1, max - Math.min(0, min));
+
+        // 基线
+        g.setStroke(GRID_LINE);
+        g.setLineWidth(1);
+        g.strokeLine(12, baseY, w - 12, baseY);
+
+        Map<String, double[]> pos = new HashMap<>();
+        for (int i = 0; i < n; i++) {
+            Event.Node nd = nodes.get(i);
+            double cx = 12 + slot * (i + 0.5);
+            double ratio = (vals[i] - Math.min(0, min)) / (double) span;
+            double bh = Math.max(3, ratio * plotH);          // 0 值也给最小可见高度
+            double x = cx - bw / 2;
+            double y = baseY - bh;
+            g.setFill(barColor(nd.state()));
+            g.fillRect(x, y, bw, bh);
+            g.setStroke(BAR_EDGE);
+            g.setLineWidth(1);
+            g.strokeRect(x, y, bw, bh);
+            // 柱上数值
+            g.setFont(F_SUB);
+            g.setFill(TEXT);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.fillText(String.valueOf(vals[i]), cx, y - 4);
+            // 柱下下标
+            g.setFont(F_SUB);
+            g.setFill(SUB);
+            g.fillText(nd.sub() == null ? String.valueOf(i) : nd.sub(), cx, baseY + 13);
+            pos.put(nd.id(), new double[]{x, y, bw, bh});
+        }
+        // 游标（i / j / pivot / min …）
+        g.setFont(F_MARK);
+        for (Event.Mark m : L.marks()) {
+            double[] p = pos.get(m.id());
+            if (p == null) {
+                continue;
+            }
+            double cx = p[0] + p[2] / 2;
+            g.setFill(MARK);
+            g.setStroke(MARK);
+            g.setLineWidth(1.3);
+            double y0 = p[1] - 16;
+            g.strokeLine(cx, y0, cx, p[1] - 4);
+            arrowHead(g, cx, p[1] - 4, 90);
+            g.setTextAlign(TextAlignment.CENTER);
+            g.fillText(m.text(), cx, y0 - 4);
+        }
+        // 角上计数（来自引擎 stats，不是视图自己数的）
+        StringBuilder sb = new StringBuilder();
+        for (Event.StatView st : stats) {
+            if (sb.length() > 0) {
+                sb.append("　");
+            }
+            sb.append(st.k()).append(" = ").append(st.v());
+        }
+        if (sb.length() > 0) {
+            g.setFont(F_HDR);
+            g.setFill(GRID_HDR);
+            g.setTextAlign(TextAlignment.RIGHT);
+            g.fillText(sb.toString(), w - 12, h - 10);
+        }
+    }
+
+    private static Color barColor(String state) {
+        if (state == null) {
+            return BAR_NORMAL;
+        }
+        return switch (state) {
+            case "active" -> BAR_ACTIVE;
+            case "swap" -> BAR_SWAP;
+            case "done" -> BAR_DONE;
+            default -> BAR_NORMAL;
+        };
+    }
+
+    private static int parseInt(String s) {
+        try {
+            return Integer.parseInt(s == null ? "0" : s.trim());
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
     // ============================ TREE ============================
 
     private void drawTree(GraphicsContext g, Event.Logic L, double w, double h) {
@@ -292,20 +423,22 @@ public final class LogicView extends Pane {
         int[] counter = {0};
         assignTree(root, 0, children, L.edges(), order, depth, counter);
 
-        double bw = 46;
-        double bh = 34;
+        // 防重叠（TASK-0004 §三-6-1）：横坐标按“中序序号”排，同一层不会撞车；
+        // 位宽随步长收缩，保证 box 之间永远留缝；整棵树在画布内居中。
         int maxOrder = Math.max(1, counter[0]);
         int maxDepth = depth.values().stream().max(Integer::compareTo).orElse(1);
-        double xStep = Math.min((w - 50) / Math.max(1, maxOrder - 1 + 1), 78);
-        double yStep = Math.min((h - 90) / Math.max(1, maxDepth + 1), 74);
-        xStep = Math.max(xStep, 40);
-        yStep = Math.max(yStep, 48);
+        double xStep = Math.min(88, Math.max(26, (w - 40) / Math.max(1, maxOrder)));
+        double bw = Math.max(16, Math.min(46, xStep - 8));
+        double bh = Math.max(20, Math.min(34, bw * 0.74));
+        double yStep = Math.min(74, Math.max(bh + 14, (h - 110) / Math.max(1, maxDepth)));
+        double x0 = (w - (maxOrder - 1) * xStep) / 2;
+        x0 = Math.max(bw / 2 + 6, x0);
 
         Map<String, double[]> pos = new HashMap<>();
         for (Event.Node n : nodes) {
             int o = order.getOrDefault(n.id(), 0);
             int d = depth.getOrDefault(n.id(), 0);
-            pos.put(n.id(), new double[]{30 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
+            pos.put(n.id(), new double[]{x0 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
         }
         // 先画孩子边，再画线索（虚线），最后画结点
         for (Event.Edge e : L.edges()) {
@@ -423,16 +556,33 @@ public final class LogicView extends Pane {
         if (n == 0) {
             return;
         }
+        // 列头：三元组表用 hdr* 标记给出字段名（i / j / e），矩阵用 j=0..n
+        Map<Integer, String> hdr = new HashMap<>();
+        for (Event.Mark m : L.marks()) {
+            if (m.id() != null && m.id().startsWith("hdr")) {
+                try {
+                    hdr.put(Integer.parseInt(m.id().substring(3)), m.text());
+                } catch (NumberFormatException ignore) {
+                    // 忽略
+                }
+            }
+        }
+        boolean isTriple = !hdr.isEmpty();
+
         int cols = 0;
-        for (Event.Node nd : L.nodes()) {
-            String sub = nd.sub();
-            if (sub != null && sub.startsWith("[")) {
-                int close = sub.indexOf(']', 1);
-                if (close > 1) {
-                    try {
-                        cols = Math.max(cols, Integer.parseInt(sub.substring(1, close)) + 1);
-                    } catch (NumberFormatException ignore) {
-                        // 忽略
+        if (isTriple) {
+            cols = hdr.size();                     // 三元组表：列数 = 字段数（i/j/e）
+        } else {
+            for (Event.Node nd : L.nodes()) {
+                String sub = nd.sub();
+                if (sub != null && sub.startsWith("[")) {
+                    int close = sub.indexOf(']', 1);
+                    if (close > 1) {
+                        try {
+                            cols = Math.max(cols, Integer.parseInt(sub.substring(1, close)) + 1);
+                        } catch (NumberFormatException ignore) {
+                            // 忽略
+                        }
                     }
                 }
             }
@@ -450,11 +600,11 @@ public final class LogicView extends Pane {
         g.setTextAlign(TextAlignment.CENTER);
         g.setFill(GRID_HDR);
         for (int j = 0; j < cols; j++) {
-            g.fillText("j=" + j, x0 + j * cw + cw / 2, y0 - 8);
+            g.fillText(hdr.getOrDefault(j, "j=" + j), x0 + j * cw + cw / 2, y0 - 8);
         }
         for (int i = 0; i < rows; i++) {
             g.setTextAlign(TextAlignment.RIGHT);
-            g.fillText("i=" + i, x0 - 6, y0 + i * ch + ch / 2 + 4);
+            g.fillText(isTriple ? String.valueOf(i + 1) : "i=" + i, x0 - 6, y0 + i * ch + ch / 2 + 4);
         }
         for (int i = 0; i < rows; i++) {
             for (int j = 0; j < cols; j++) {

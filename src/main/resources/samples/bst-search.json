@@ -1,0 +1,5 @@
+{
+  "entry": "SearchDemo",
+  "args": {},
+  "view": { "layout": "TREE", "root": "T" }
+}

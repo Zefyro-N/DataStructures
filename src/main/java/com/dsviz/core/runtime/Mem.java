@@ -8,8 +8,10 @@ import com.dsviz.core.type.CType;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -67,6 +69,58 @@ public final class Mem {
      * 名字必须另外记着，否则 {@code visit(...)} 这种调用无法知道调谁。
      */
     private final java.util.Map<Integer, String> funcNames = new java.util.HashMap<>();
+
+    // ---- 本帧的读/写痕迹（BARS 的“比较中/交换中”色就从这里来，是执行事实不是猜测）----
+
+    private final java.util.Set<Integer> reads = new java.util.LinkedHashSet<>();
+    private final java.util.Set<Integer> writes = new java.util.LinkedHashSet<>();
+    private boolean marking = true;
+    /** 写进数组元素的次数（排序的“移动次数”）。 */
+    public int arrayWrites = 0;
+
+    /** 临时关掉痕迹记录：渲染快照时会大量读单元格，那不是程序行为。 */
+    public void setMarking(boolean on) {
+        this.marking = on;
+    }
+
+    public void noteRead(int addr) {
+        if (marking) {
+            reads.add(addr);
+        }
+    }
+
+    public void noteWrite(int addr) {
+        if (marking) {
+            writes.add(addr);
+        }
+    }
+
+    /** 取走本帧的读/写痕迹并清空。 */
+    public Set<Integer> takeMarks(boolean writeSide) {
+        Set<Integer> src = writeSide ? writes : reads;
+        Set<Integer> copy = new java.util.LinkedHashSet<>(src);
+        src.clear();
+        return copy;
+    }
+
+    public void markArrayWrite() {
+        if (marking) {
+            arrayWrites++;
+        }
+    }
+
+    /** 该地址所在的块（用于判断“是不是数组元素”）。 */
+    public Block blockOf(int addr) {
+        Block b = null;
+        for (Block cur : blocks.values()) {
+            if (addr >= cur.addr && addr < cur.addr + cur.size) {
+                b = cur;
+            } else if (cur.addr > addr) {
+                break;
+            }
+        }
+        return b;
+    }
 
     /** 记住某个 4 字节单元里存的是哪个函数（值为 null 表示清除）。 */
     public void setFuncName(int addr, String name) {

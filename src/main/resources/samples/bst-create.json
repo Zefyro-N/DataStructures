@@ -1,0 +1,5 @@
+{
+  "entry": "BSTDemo",
+  "args": {},
+  "view": { "layout": "TREE", "root": "T" }
+}

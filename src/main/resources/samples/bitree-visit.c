@@ -7,7 +7,7 @@ typedef struct BiTNode {
 // 访问函数：由调用者提供，这里是"打印一个元素"
 Status PrintElement(ElemType e) {
     printf("%c ", (char) e);
-    return 1;
+    return OK;
 }
 
 // 先序遍历（教材 6.3 节写法）：visit 是函数指针形参，
@@ -16,9 +16,9 @@ Status PreOrderTraverse(BiTree T, Status (*visit)(ElemType e)) {
     if (T) {
         if (visit(T->data))
             if (PreOrderTraverse(T->lchild, visit))
-                if (PreOrderTraverse(T->rchild, visit)) return 1;
-        return 0;
-    } else return 1;
+                if (PreOrderTraverse(T->rchild, visit)) return OK;
+        return ERROR;
+    } else return OK;
 }
 
 void VisitDemo(BiTree T) {

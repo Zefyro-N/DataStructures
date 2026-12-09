@@ -1,0 +1,5 @@
+{
+  "entry": "DeleteDemo",
+  "args": {},
+  "view": { "layout": "TREE", "root": "T" }
+}

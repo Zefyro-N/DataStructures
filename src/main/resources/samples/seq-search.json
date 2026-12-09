@@ -1,0 +1,5 @@
+{
+  "entry": "SeqSearchDemo",
+  "args": {},
+  "view": { "layout": "BARS", "root": "a" }
+}

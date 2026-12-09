@@ -32,7 +32,11 @@ class SampleBatchTest {
             "bitree-preorder", "bitree-inorder", "bitree-postorder", "bitree-level",
             "threaded", "trilist", "seqtree", "huffman",
             "mgraph-dfs", "mgraph-bfs", "algraph-dfs", "algraph-bfs",
-            "singly-build-head", "sparse-transpose", "bitree-visit");
+            "singly-build-head", "sparse-transpose", "bitree-visit",
+            "bst-create", "bst-search", "bst-delete", "avl-rotate",
+            "seq-search", "hash-linear", "hash-chain",
+            "sort-insert", "sort-bininsert", "sort-bubble", "sort-quick",
+            "sort-select", "sort-heap", "sort-merge");
 
     static Stream<String> samples() {
         return SAMPLES.stream();

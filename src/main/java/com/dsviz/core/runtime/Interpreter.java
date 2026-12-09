@@ -104,6 +104,8 @@ public final class Interpreter {
      */
     private final Map<Integer, Integer> nodeOwner = new LinkedHashMap<>();
     private final Set<Integer> returnedFrames = new LinkedHashSet<>();
+    /** 比较次数（BARS 角上的计数，只算真的执行过的比较运算）。 */
+    private int cmps = 0;
 
     private final StringBuilder output = new StringBuilder();
     private final Map<Integer, String> blockIds = new LinkedHashMap<>();
@@ -147,7 +149,11 @@ public final class Interpreter {
             globals.put(v.name, lv);
             if (v.init != null) {
                 suppress = true;
-                lv.set(coerce(eval(v.init), v.type));
+                if (v.init instanceof Ast.InitList il) {
+                    writeInitList(v.type, b.addr, il);
+                } else {
+                    lv.set(coerce(eval(v.init), v.type));
+                }
                 suppress = false;
             }
         }
@@ -409,6 +415,43 @@ public final class Interpreter {
         }
     }
 
+    /**
+     * 花括号初始化：按目标类型逐元素写入真实内存（数组按行主序，结构体按字段顺序）。
+     * 列表比长度短时其余保持 0（与 C 一致）。
+     */
+    private void writeInitList(CType t, int addr, Ast.InitList il) {
+        if (t instanceof CType.Arr a) {
+            int es = Math.max(1, a.elem.size());
+            for (int i = 0; i < il.items.size() && i < a.len; i++) {
+                Ast.Expr it = il.items.get(i);
+                int at = addr + i * es;
+                if (it instanceof Ast.InitList sub) {
+                    writeInitList(a.elem, at, sub);
+                } else {
+                    new LValue.Cell(mem, at, a.elem).set(coerce(eval(it), a.elem));
+                }
+            }
+            return;
+        }
+        if (t instanceof CType.Struct st) {
+            int k = 0;
+            for (FieldInfo f : st.def.fields.values()) {
+                if (k >= il.items.size()) {
+                    break;
+                }
+                Ast.Expr it = il.items.get(k++);
+                int at = addr + f.offset;
+                if (it instanceof Ast.InitList sub) {
+                    writeInitList(f.type, at, sub);
+                } else {
+                    new LValue.Cell(mem, at, f.type).set(coerce(eval(it), f.type));
+                }
+            }
+            return;
+        }
+        new LValue.Cell(mem, addr, t).set(coerce(eval(il.items.isEmpty() ? null : il.items.get(0)), t));
+    }
+
     private void declareLocal(Ast.VarDecl v) {
         Frame fr = frames.peek();
         if (fr == null) {
@@ -417,7 +460,11 @@ public final class Interpreter {
         Mem.Block b = mem.allocStack(Math.max(1, v.type.size()), v.type, v.name);
         LValue.Cell lv = new LValue.Cell(mem, b.addr, v.type);
         if (v.init != null) {
-            lv.set(coerce(eval(v.init), v.type));
+            if (v.init instanceof Ast.InitList il) {
+                writeInitList(v.type, b.addr, il);
+            } else {
+                lv.set(coerce(eval(v.init), v.type));
+            }
         }
         fr.locals.put(v.name, lv);
     }
@@ -578,6 +625,10 @@ public final class Interpreter {
 
     private Value binary(String op, Value l, Value r, int line, int col) {
         boolean dbl = l.type == CType.DOUBLE || r.type == CType.DOUBLE;
+        if (op.equals("<") || op.equals(">") || op.equals("<=") || op.equals(">=")
+                || op.equals("==") || op.equals("!=")) {
+            cmps++;      // 统计口径：每执行一次比较运算算一次
+        }
         if (l.type instanceof CType.Ptr && r.isNullPtr() || r.type instanceof CType.Ptr && l.isNullPtr()) {
             // 指针与 NULL 比较
         }
@@ -1005,12 +1056,47 @@ public final class Interpreter {
         }
         seq++;
         String out = takeOutput();
-        Event.Logic logic = LogicBuilder.build(mem, visibleVars(), viewHint, viewRoot, this::idOf,
-                this::isNodeDone);
+        // 快照会把每个单元格都读一遍，那不是程序行为；先把痕迹取走，再关掉记录
+        Set<Integer> wrote = mem.takeMarks(true);
+        Set<Integer> read = mem.takeMarks(false);
+        mem.setMarking(false);
+        Event.Logic logic = LogicBuilder.build(mem, visibleVars(), allArrayVars(), viewHint, viewRoot,
+                this::idOf, this::isNodeDone, read, wrote);
+        List<Event.StatView> st = stats != null ? stats : new java.util.ArrayList<>();
+        if (logic != null && logic.layout() == Event.Layout.BARS) {
+            st.add(new Event.StatView("比较", String.valueOf(cmps)));
+            st.add(new Event.StatView("移动", String.valueOf(mem.arrayWrites)));
+        }
         Event e = new Event(seq, line, col, kind, snapshotFrames(), snapshotVars(),
                 snapshotBlocks(), note, out.isEmpty() ? "" : out,
-                stats == null ? List.of() : stats, 1, logic);
+                st, 1, logic);
+        mem.setMarking(true);
         sink.emit(e);
+    }
+
+    /**
+     * 所有帧（含外层）里的数组变量。
+     *
+     * <p>为什么单拎出来：{@code sort(int a[], int n)} 里的 {@code a} 是<b>指针</b>，
+     * 顶着外层那个真正的数组；只看当前帧就找不到“数组有多长”，条形图会整段时间是空的。
+     */
+    private Map<String, LValue> allArrayVars() {
+        Map<String, LValue> out = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, LValue> e : globals.entrySet()) {
+            if (e.getValue().type() instanceof CType.Arr) {
+                out.put(e.getKey(), e.getValue());
+            }
+        }
+        java.util.List<Frame> chain = new java.util.ArrayList<>(frames);
+        java.util.Collections.reverse(chain);          // 外层 → 内层
+        for (Frame fr : chain) {
+            for (Map.Entry<String, LValue> e : fr.locals.entrySet()) {
+                if (e.getValue().type() instanceof CType.Arr) {
+                    out.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        return out;
     }
 
     /** 全局 + 当前帧局部（同名时局部覆盖全局），供逻辑推导使用。 */

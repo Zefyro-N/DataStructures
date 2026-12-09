@@ -36,10 +36,13 @@ public final class CallStackView extends Pane {
     private final Canvas canvas = new Canvas();
     private List<Event.FrameInfo> frames = List.of();
 
+    /** 每帧的固定行高：不随帧数压缩，深递归时靠外层滚动条，绝不裁帧（TASK-0004 §三-6-2）。 */
+    private static final double ROW_H = 26;
+    private static final double HEAD_H = 22;
+
     public CallStackView() {
         getChildren().add(canvas);
         canvas.widthProperty().bind(widthProperty());
-        canvas.heightProperty().bind(heightProperty());
         widthProperty().addListener((o, a, b) -> redraw());
         heightProperty().addListener((o, a, b) -> redraw());
         setStyle("-fx-background-color: white;");
@@ -52,13 +55,18 @@ public final class CallStackView extends Pane {
 
     private void redraw() {
         double w = getWidth();
-        double h = getHeight();
-        if (w < 10 || h < 10) {
+        double need = HEAD_H + frames.size() * ROW_H + 6;
+        if (Math.abs(canvas.getHeight() - need) > 0.5) {
+            canvas.setHeight(need);
+            setPrefHeight(need);
+        }
+        double h = Math.max(getHeight(), need);
+        if (w < 10) {
             return;
         }
         GraphicsContext g = canvas.getGraphicsContext2D();
         g.setFill(BG);
-        g.fillRect(0, 0, w, h);
+        g.fillRect(0, 0, w, Math.max(h, need));
 
         g.setFont(F_SUB);
         g.setFill(SUB);
@@ -70,8 +78,8 @@ public final class CallStackView extends Pane {
             g.fillText("（无调用帧）", w / 2, h / 2);
             return;
         }
-        double y = 22;
-        double boxH = Math.min(34, Math.max(20, (h - 30) / Math.max(1, frames.size())));
+        double y = HEAD_H;
+        double boxH = ROW_H;
         for (int i = 0; i < frames.size(); i++) {
             Event.FrameInfo f = frames.get(i);
             boolean top = i == 0;

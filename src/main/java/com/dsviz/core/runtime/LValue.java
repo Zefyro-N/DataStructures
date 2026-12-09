@@ -46,6 +46,7 @@ public interface LValue {
 
         @Override
         public Value get() {
+            mem.noteRead(addr);
             if (type instanceof CType.Struct || type instanceof CType.Arr) {
                 return Value.ofAggregate(type, addr);
             }
@@ -65,6 +66,11 @@ public interface LValue {
 
         @Override
         public void set(Value v) {
+            mem.noteWrite(addr);
+            Mem.Block host = mem.blockOf(addr);
+            if (host != null && host.type instanceof CType.Arr) {
+                mem.markArrayWrite();          // 写到了数组元素：算一次“移动”
+            }
             if (type instanceof CType.Struct || type instanceof CType.Arr) {
                 // 聚合赋值 = 按字节拷贝
                 int srcAddr = (int) v.bits;

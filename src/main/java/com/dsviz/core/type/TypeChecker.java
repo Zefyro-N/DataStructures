@@ -117,8 +117,12 @@ public final class TypeChecker {
         // 第二遍：函数体与全局初始化表达式
         for (Ast.VarDecl v : globals) {
             if (v.init != null) {
-                CType t = typeOf(v.init);
-                requireAssignable(v.type, t, v.init, "全局变量 '" + v.name + "' 的初始值类型不符");
+                if (v.init instanceof Ast.InitList il) {
+                    checkInitList(v.type, il, "全局变量 '" + v.name + "'");
+                } else {
+                    CType t = typeOf(v.init);
+                    requireAssignable(v.type, t, v.init, "全局变量 '" + v.name + "' 的初始值类型不符");
+                }
             }
         }
         for (Ast.FuncDecl f : funcs.values()) {
@@ -246,10 +250,52 @@ public final class TypeChecker {
                     "局部函数指针变量（只支持全局函数指针变量与函数名作为实参）");
         }
         if (v.init != null) {
-            CType t = typeOf(v.init);
-            requireAssignable(v.type, t, v.init, "变量 '" + v.name + "' 的初始值类型不符");
+            if (v.init instanceof Ast.InitList il) {
+                checkInitList(v.type, il, "变量 '" + v.name + "'");
+            } else {
+                CType t = typeOf(v.init);
+                requireAssignable(v.type, t, v.init, "变量 '" + v.name + "' 的初始值类型不符");
+            }
         }
         scope.syms.put(v.name, new Sym(v.type, null));
+    }
+
+    /** 花括号初始化：逐元素（或逐字段）检查与目标类型是否相容。 */
+    private void checkInitList(CType target, Ast.InitList il, String where) {
+        if (target instanceof CType.Arr a) {
+            if (il.items.size() > a.len) {
+                throw DsvizError.compile(il.line, il.col,
+                        where + " 的初始化列表有 " + il.items.size() + " 项，超过数组长度 " + a.len,
+                        "删掉多余项，或把数组写长一点。");
+            }
+            for (Ast.Expr it : il.items) {
+                if (it instanceof Ast.InitList sub) {
+                    checkInitList(a.elem, sub, where);
+                } else {
+                    requireAssignable(a.elem, typeOf(it), it, where + " 的元素初始值类型不符");
+                }
+            }
+            return;
+        }
+        if (target instanceof CType.Struct st) {
+            int k = 0;
+            for (java.util.Map.Entry<String, FieldInfo> f : st.def.fields.entrySet()) {
+                if (k >= il.items.size()) {
+                    break;
+                }
+                Ast.Expr it = il.items.get(k++);
+                if (it instanceof Ast.InitList sub) {
+                    checkInitList(f.getValue().type, sub, where);
+                } else {
+                    requireAssignable(f.getValue().type, typeOf(it), it,
+                            where + " 的字段 '" + f.getKey() + "' 初始值类型不符");
+                }
+            }
+            return;
+        }
+        if (!il.items.isEmpty()) {
+            requireAssignable(target, typeOf(il.items.get(0)), il.items.get(0), where + " 的初始值类型不符");
+        }
     }
 
     private void checkMissingReturn(Ast.FuncDecl f) {
@@ -423,6 +469,12 @@ public final class TypeChecker {
         if (e instanceof Ast.Comma c) {
             typeOf(c.left);
             return typeOf(c.right);
+        }
+        if (e instanceof Ast.InitList il) {
+            for (Ast.Expr it : il.items) {
+                typeOf(it);
+            }
+            return CType.INT;      // 初始化列表的真正类型由目标决定，见 checkInitList
         }
         if (e instanceof Ast.Assign a) {
             CType target = typeOf(a.target);

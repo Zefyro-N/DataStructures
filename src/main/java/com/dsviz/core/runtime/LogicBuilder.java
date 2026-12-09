@@ -42,34 +42,52 @@ public final class LogicBuilder {
     private final Map<String, LValue> vars;
     private final Function<Integer, String> idOf;
     private final java.util.function.IntPredicate isDone;
+    /** 本帧被读/写过的地址（BARS 的“比较中/交换中”由此而来）。 */
+    private final Set<Integer> readAddrs;
+    private final Set<Integer> wroteAddrs;
+    /** 所有帧里的数组变量（含外层），条形图靠它找数组长度。 */
+    private final Map<String, LValue> arrays;
 
-    private LogicBuilder(Mem mem, Map<String, LValue> vars, Function<Integer, String> idOf,
-                        java.util.function.IntPredicate isDone) {
+    private LogicBuilder(Mem mem, Map<String, LValue> vars,
+                        Map<String, LValue> arrays, Function<Integer, String> idOf,
+                        java.util.function.IntPredicate isDone,
+                        Set<Integer> readAddrs, Set<Integer> wroteAddrs) {
         this.mem = mem;
         this.vars = vars;
+        this.arrays = arrays == null ? Map.of() : arrays;
         this.idOf = idOf;
         this.isDone = isDone;
+        this.readAddrs = readAddrs == null ? Set.of() : readAddrs;
+        this.wroteAddrs = wroteAddrs == null ? Set.of() : wroteAddrs;
     }
 
     /**
      * @param hint 启动配置里显式指定的布局（可为 null = 自动推断）
      * @param root 启动配置里指定的根变量名（可为 null）
      * @param isDone 该地址所属的帧是否已返回（树的“已完成子树”着色；可为 null）
+     * @param readAddrs 本帧读过的地址（碎石，可为 null）
+     * @param wroteAddrs 本帧写过的地址（碎石，可为 null）
      */
     public static Event.Logic build(Mem mem, Map<String, LValue> vars,
+                                    Map<String, LValue> arrays,
                                     Event.Layout hint, String root,
                                     Function<Integer, String> idOf,
-                                    java.util.function.IntPredicate isDone) {
+                                    java.util.function.IntPredicate isDone,
+                                    Set<Integer> readAddrs, Set<Integer> wroteAddrs) {
         try {
-            return new LogicBuilder(mem, vars, idOf, isDone).doBuild(hint, root);
+            return new LogicBuilder(mem, vars, arrays, idOf, isDone, readAddrs, wroteAddrs)
+                    .doBuild(hint, root);
         } catch (RuntimeException ex) {
             return Event.Logic.EMPTY;
         }
     }
 
     private Event.Logic doBuild(Event.Layout hint, String root) {
-        if (hint == Event.Layout.TREE || (hint == null && anyVarHas("lchild"))) {
-            return tree(findVar(hint == Event.Layout.TREE ? root : null, "lchild"));
+        if (hint == Event.Layout.BARS) {
+            return bars(root);
+        }
+        if (hint == Event.Layout.TREE || (hint == null && (anyVarHas("lchild") || anyVarHas("left")))) {
+            return tree(findVar(hint == Event.Layout.TREE ? root : null, "lchild", "left", "lc"));
         }
         if (hint == Event.Layout.GRAPH || (hint == null && anyVarHas("arcs"))) {
             LValue lv = findVar(hint == Event.Layout.GRAPH ? root : null, "arcs", "vexs", "vertices");
@@ -84,11 +102,23 @@ public final class LogicBuilder {
         if (hint == null && anyVarHas("vertices", "firstarc")) {
             return graphAdjoint(findVar(null, "vertices"));
         }
-        if (hint == Event.Layout.GRID || (hint == null && anyVar2DArray())) {
-            return grid(findVar2D());
+        if (hint == Event.Layout.GRID) {
+            LValue twoD = findVar2D();
+            if (twoD != null) {
+                return grid(twoD);
+            }
+            return tripleTable();          // 三元组表也走 GRID（三列表格）
+        }
+        if (hint == null) {
+            if (anyVar2DArray()) {
+                return grid(findVar2D());
+            }
+            if (anyTripleTable()) {
+                return tripleTable();
+            }
         }
         if (hint == Event.Layout.LIST || hint == Event.Layout.VLIST || hint == null) {
-            LValue lv = findVar(root, "next");
+            LValue lv = findVar(root, "next", "nxt", "link");
             if (lv != null) {
                 return linkedList(lv);
             }
@@ -126,12 +156,16 @@ public final class LogicBuilder {
             if (st == null) {
                 continue;
             }
+            boolean all = true;
             for (String f : fieldNames) {
-                if (!st.def.fields.containsKey(f)) {
-                    return false;
+                if (!hasField(st, f)) {
+                    all = false;
+                    break;
                 }
             }
-            return true;
+            if (all) {
+                return true;
+            }
         }
         return false;
     }
@@ -206,6 +240,45 @@ public final class LogicBuilder {
     private int fieldOffset(CType.Struct st, String name) {
         FieldInfo f = st.def.fields.get(name);
         return f == null ? -1 : f.offset;
+    }
+
+    /** 字段别名：教材与学生代码对同一种指针域的叫法不同（P3 §三-6-3）。 */
+    private static final String[][] FIELD_ALIASES = {
+            {"next", "nxt", "link", "succ"},
+            {"prior", "prev", "prv", "pred"},
+            {"lchild", "left", "lc", "llink"},
+            {"rchild", "right", "rc", "rlink"},
+    };
+
+    /** 按别名组查找字段偏移（先查正名，再查别名）。 */
+    private int aliasOffset(CType.Struct st, String canonical) {
+        for (String[] group : FIELD_ALIASES) {
+            if (!group[0].equals(canonical)) {
+                continue;
+            }
+            for (String name : group) {
+                FieldInfo f = st.def.fields.get(name);
+                if (f != null) {
+                    return f.offset;
+                }
+            }
+        }
+        return -1;
+    }
+
+    /** 该结构体是否具备某类字段（含别名）。 */
+    private static boolean hasField(CType.Struct st, String canonical) {
+        for (String[] group : FIELD_ALIASES) {
+            if (!group[0].equals(canonical)) {
+                continue;
+            }
+            for (String name : group) {
+                if (st.def.fields.containsKey(name)) {
+                    return true;
+                }
+            }
+        }
+        return st.def.fields.containsKey(canonical);
     }
 
     private String labelAt(int addr, CType t) {
@@ -295,7 +368,7 @@ public final class LogicBuilder {
             if (prev >= 0) {
                 edges.add(new Event.Edge(idOf.apply(prev), id, "next", ""));
             }
-            int nextOff = fieldOffset(st, "next");
+            int nextOff = aliasOffset(st, "next");
             if (nextOff < 0) {
                 break;
             }
@@ -365,8 +438,8 @@ public final class LogicBuilder {
         }
         seen.add(addr);
         nodes.add(new Event.Node(id, nodeLabel(st, addr), hex(addr), stateOf(addr, ptrs, false)));
-        int lOff = fieldOffset(st, "lchild");
-        int rOff = fieldOffset(st, "rchild");
+        int lOff = aliasOffset(st, "lchild");
+        int rOff = aliasOffset(st, "rchild");
         int ltagOff = fieldOffset(st, "ltag");
         int rtagOff = fieldOffset(st, "rtag");
         if (lOff >= 0) {
@@ -386,6 +459,210 @@ public final class LogicBuilder {
             }
         }
         return id;
+    }
+
+    // ============================ 条形图（排序 / 查找） ============================
+
+    /** 游标变量名：这些整数变量的值被标在柱子头顶（i / j / pivot / min …）。 */
+    private static final Set<String> CURSORS =
+            Set.of("i", "j", "k", "p", "q", "min", "pivot", "low", "high", "mid", "left", "right");
+
+    /**
+     * 一维整型数组 → 条形图。
+     *
+     * <p>四种状态全部来自执行事实，没有一个是“为了让画面好看”编出来的：
+     * <ul>
+     *   <li>{@code swap}：本帧刚被写入（红）</li>
+     *   <li>{@code active}：本帧刚被读取，即正在比较（黄）</li>
+     *   <li>{@code done}：<b>已经在最终位置</b>（绿）——判据是
+     *       {@code 左边全部 ≤ a[k] ≤ 右边全部}。排序算法只做置换，满足这条的元素
+     *       此后不可能再动，所以它是“已就位”的充分条件，不是估计</li>
+     *   <li>{@code normal}：其余（灰）</li>
+     * </ul>
+     */
+    private Event.Logic bars(String preferredRoot) {
+        LValue arr = findIntArray(preferredRoot);
+        if (arr == null) {
+            return Event.Logic.EMPTY;
+        }
+        CType.Arr at = (CType.Arr) arr.type();
+        int n = at.len;
+        int base = arr instanceof LValue.Cell ? arr.addr() : arr.addr();
+        int es = Math.max(1, at.elem.size());
+        int[] v = new int[n];
+        for (int i = 0; i < n; i++) {
+            v[i] = mem.readInt(base + i * es);
+        }
+        // 前缀最大 / 后缀最小：O(n) 判定“已在最终位置”
+        int[] pre = new int[n];
+        int[] suf = new int[n];
+        int mx = Integer.MIN_VALUE;
+        for (int i = 0; i < n; i++) {
+            mx = Math.max(mx, v[i]);
+            pre[i] = mx;
+        }
+        int mn = Integer.MAX_VALUE;
+        for (int i = n - 1; i >= 0; i--) {
+            mn = Math.min(mn, v[i]);
+            suf[i] = mn;
+        }
+        List<Event.Node> nodes = new ArrayList<>();
+        List<Event.Mark> marks = new ArrayList<>();
+        for (int i = 0; i < n && i < MAX_NODES; i++) {
+            int addr = base + i * es;
+            String state;
+            if (wroteAddrs.contains(addr)) {
+                state = "swap";
+            } else if (readAddrs.contains(addr)) {
+                state = "active";
+            } else if ((i == 0 || pre[i - 1] <= v[i]) && (i == n - 1 || v[i] <= suf[i + 1])) {
+                state = "done";
+            } else {
+                state = "normal";
+            }
+            String id = String.valueOf(i);
+            nodes.add(new Event.Node(id, String.valueOf(v[i]), String.valueOf(i), state));
+        }
+        // 游标：可见的整数变量里，名字像游标且值落在下标范围内
+        for (Map.Entry<String, LValue> e : vars.entrySet()) {
+            if (!CURSORS.contains(e.getKey())) {
+                continue;
+            }
+            if (e.getValue().type() != CType.INT) {
+                continue;
+            }
+            int idx = e.getValue().get().asInt();
+            if (idx >= 0 && idx < n) {
+                marks.add(new Event.Mark(String.valueOf(idx), e.getKey(), "top"));
+            }
+        }
+        return new Event.Logic(Event.Layout.BARS, nodes, List.of(), marks,
+                "条形图 a[0.." + (n - 1) + "]　灰=未处理 黄=比较中 红=本帧写入 绿=已在最终位置");
+    }
+
+    /** 找一维整型数组变量：优先启动配置指定的名字，其次“本帧写过”的那个，最后取最长的一个。 */
+    private LValue findIntArray(String preferred) {
+        if (preferred != null && arrays.get(preferred) != null
+                && arrays.get(preferred).type() instanceof CType.Arr a && a.elem == CType.INT) {
+            return arrays.get(preferred);
+        }
+        LValue best = null;
+        for (Map.Entry<String, LValue> e : arrays.entrySet()) {
+            if (!(e.getValue().type() instanceof CType.Arr a) || a.elem != CType.INT) {
+                continue;
+            }
+            if (best == null) {
+                best = e.getValue();
+                continue;
+            }
+            int curLen = ((CType.Arr) best.type()).len;
+            boolean curTouched = touched(best);
+            if (touched(e.getValue()) && !curTouched) {
+                best = e.getValue();
+            } else if (touched(e.getValue()) == curTouched && a.len > curLen) {
+                best = e.getValue();
+            }
+        }
+        return best;
+    }
+
+    private boolean touched(LValue lv) {
+        int base = lv.addr();
+        for (int a : wroteAddrs) {
+            if (a >= base && a < base + Math.max(1, lv.type().size())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ============================ 三元组表（教材 4.3） ============================
+
+    /** 结构体里含「三元组数组」字段：元素结构体有 i / j / e 之类的三个字段。 */
+    private boolean anyTripleTable() {
+        return findTripleArray() != null;
+    }
+
+    private LValue findTripleArray() {
+        for (Map.Entry<String, LValue> e : vars.entrySet()) {
+            CType.Struct st = asStruct(e.getValue().type());
+            if (st == null) {
+                continue;
+            }
+            for (FieldInfo f : st.def.fields.values()) {
+                if (f.type instanceof CType.Arr a && asStruct(a.elem) != null && isTriple(a.elem)) {
+                    return e.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isTriple(CType t) {
+        CType.Struct st = asStruct(t);
+        return st != null && st.def.fields.containsKey("i") && st.def.fields.containsKey("j")
+                && st.def.fields.containsKey("e");
+    }
+
+    /**
+     * 三元组表 → GRID 表格（i / j / e 三列）。
+     *
+     * <p>复用 GRID 而<b>不</b>新开布局：行 = 第几个非零元，列 = 三个字段，
+     * 这样示例 11 的逻辑视图不再是空的（TASK-0003 验收 §5-①）。
+     */
+    private Event.Logic tripleTable() {
+        LValue lv = findTripleArray();
+        if (lv == null) {
+            return Event.Logic.EMPTY;
+        }
+        CType.Struct host = asStruct(lv.type());
+        if (host == null) {
+            return Event.Logic.EMPTY;
+        }
+        FieldInfo dataF = null;
+        for (FieldInfo f : host.def.fields.values()) {
+            if (f.type instanceof CType.Arr a && asStruct(a.elem) != null && isTriple(a.elem)) {
+                dataF = f;
+                break;
+            }
+        }
+        if (dataF == null) {
+            return Event.Logic.EMPTY;
+        }
+        CType.Arr arr = (CType.Arr) dataF.type;
+        CType.Struct tri = asStruct(arr.elem);
+        int base = lv.addr() + dataF.offset;
+        int es = Math.max(1, arr.elem.size());
+        int tu = arr.len;
+        FieldInfo tuF = host.def.fields.get("tu");
+        if (tuF != null) {
+            int declared = mem.readInt(lv.addr() + tuF.offset);
+            if (declared > 0) {
+                tu = Math.min(tu, declared);
+            }
+        }
+        FieldInfo iF = tri.def.fields.get("i");
+        FieldInfo jF = tri.def.fields.get("j");
+        FieldInfo eF = tri.def.fields.get("e");
+        List<Event.Node> nodes = new ArrayList<>();
+        String[] cols = {"i", "j", "e"};
+        FieldInfo[] fs = {iF, jF, eF};
+        for (int r = 1; r <= tu && r < MAX_NODES; r++) {
+            for (int c = 0; c < 3; c++) {
+                int v = fs[c] == null ? 0 : (fs[c].type == CType.CHAR
+                        ? mem.readByte(base + r * es + fs[c].offset) & 0xFF
+                        : mem.readInt(base + r * es + fs[c].offset));
+                nodes.add(new Event.Node("t" + r + "_" + c, String.valueOf(v),
+                        "[" + (r - 1) + "][" + c + "]", "normal"));
+            }
+        }
+        List<Event.Mark> marks = new ArrayList<>();
+        marks.add(new Event.Mark("hdr0", "i", "col"));
+        marks.add(new Event.Mark("hdr1", "j", "col"));
+        marks.add(new Event.Mark("hdr2", "e", "col"));
+        return new Event.Logic(Event.Layout.GRID, nodes, List.of(), marks,
+                "三元组表 " + cols[0] + " / " + cols[1] + " / " + cols[2]
+                        + "（共 " + tu + " 个非零元，行号 = 第几个非零元）");
     }
 
     // ============================ 图（邻接矩阵） ============================

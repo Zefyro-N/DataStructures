@@ -2,20 +2,20 @@
 
 > **粘贴严蔚敏教材原样 C 代码 → 自研解释器真实执行 → 视图同步可视化**
 >
-> 课程设计题目 5（虚拟实验演示程序）。**P2 + 补丁：三块画布 + 29 个教材示例**。
+> 课程设计题目 5（虚拟实验演示程序）。**P3：六种视图（含条形图）+ 43 个示例**。
 
 ---
 
 
-## 1. 现在能做什么（P2 范围）
+## 1. 现在能做什么（P3 范围）
 
 - 左侧：RichTextFX 代码编辑器（行号 / 语法高亮 / **当前执行行高亮** / 错误行标红）+ 可折叠的「预置头 / 启动器 / 程序输出」
 - 右侧三块画布（P2 新增，**已取代 P1 的事件表格**）：
-  1. **逻辑结构视图**：`LIST` / `VLIST` / `TREE` / `GRAPH` / `GRID` 五种布局；结点状态色（active 红 / done 绿）、指针箭头、`T`/`head`/`p` 标记
+  1. **逻辑结构视图**：`LIST` / `VLIST` / `TREE` / `GRAPH` / `GRID` / **`BARS`** 六种布局；结点状态色（active 红 / swap 深红 / done 绿）、指针箭头、`i`/`j`/`pivot`/`min` 游标标记
   2. **物理存储视图**：块起始地址、**每格地址**、块间「空闲」字节数、指针箭头、状态色（五项缺一不可）
-  3. **调用栈视图**：帧逐层压入/弹出、当前帧高亮、递归深度
+  3. **调用栈视图**：帧逐层压入/弹出、当前帧高亮、递归深度；**帧多了自动滚动，不裁帧**
 - 底部播放条：首 / 上一步 / 播放 / 下一步 / 尾 / 拖动定位；`printf` 输出随帧回退
-- **29 个教材示例**（30 个 `.c` 文件）——示例清单见 §5：
+- **43 个示例**（44 个 `.c` 文件）——示例清单见下表：
 
 | 分组 | 示例 |
 |---|---|
@@ -24,12 +24,16 @@
 | 数组与矩阵（4） | `matrix2d` `symmatrix` `sparse` `sparse-transpose`（教材 `num[]`/`cpot[]` 快速转置） |
 | 树（9） | `bitree-preorder` `bitree-inorder` `bitree-postorder` `bitree-level` `bitree-visit`（函数指针 `visit`）`threaded` `trilist` `seqtree` `huffman`（建树 + 编码 `HC[]`） |
 | 图（4） | `mgraph-dfs` `mgraph-bfs` `algraph-dfs` `algraph-bfs` |
+| 查找 · 排序（10） | `seq-search`（带监视哨）`hash-linear`（线性探测）`hash-chain`（链地址）`sort-insert` `sort-bininsert` `sort-bubble` `sort-quick` `sort-select` `sort-heap` `sort-merge` |
+| 二叉排序树 · 平衡树（4） | `bst-create` `bst-search` `bst-delete`（叶子/单孩子/双孩子三况）`avl-rotate`（LL/RR/LR/RL 四种真实旋转） |
 | 递归（1） | `recursion-fact` |
 
-> 示例的**算法结果**有独立断言（`SampleSemanticsTest`）：头插必须逆序、转置必须真的把 `(i,j)` 换成 `(j,i)`、
-> 哈夫曼编码必须两两不互为前缀、函数指针遍历必须与直接递归输出一致。
+> 示例的**算法结果**有独立断言（`SampleSemanticsTest` + `SortSearchSemanticsTest`）：
+> 头插必须逆序、转置必须真的把 `(i,j)` 换成 `(j,i)`、哈夫曼编码必须两两不互为前缀、函数指针遍历必须与直接递归一致、
+> 7 种排序必须有序且是同一多重集、快排分区不变量、BST 删除后仍中序递增、AVL 四种旋转后树高 3→2、
+> 哈希探测次数与手算一致、**条形图里"已就位"（绿）不得提前标绿**。
 
-**P2 不做**：`BARS` 条形图（排序/查找）、BST/AVL 旋转动画、图算法专用面板、便携版打包 —— 归 P3–P5。
+**P3 之后的遗留**：图算法专用面板（Prim/Dijkstra/拓扑/关键路径）、有向图标志、便携版打包 —— 归 P4–P5。
 
 ### 诊断开关（排查用，不影响正常使用）
 

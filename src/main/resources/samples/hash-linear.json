@@ -1,0 +1,5 @@
+{
+  "entry": "HashDemo",
+  "args": {},
+  "view": { "layout": "LIST", "root": "H" }
+}
