@@ -35,6 +35,7 @@ public final class CallStackView extends Pane {
 
     private final Canvas canvas = new Canvas();
     private List<Event.FrameInfo> frames = List.of();
+    private String placeholder;
 
     /** 每帧的固定行高：不随帧数压缩，深递归时靠外层滚动条，绝不裁帧（TASK-0004 §三-6-2）。 */
     private static final double ROW_H = 26;
@@ -49,7 +50,15 @@ public final class CallStackView extends Pane {
     }
 
     public void render(Event e) {
+        this.placeholder = null;
         this.frames = e == null ? List.of() : e.frames();
+        redraw();
+    }
+
+    /** 清空并显示占位文字（新一次运行开始时用）。 */
+    public void clear(String text) {
+        this.placeholder = text;
+        this.frames = List.of();
         redraw();
     }
 
@@ -75,7 +84,7 @@ public final class CallStackView extends Pane {
 
         if (frames.isEmpty()) {
             g.setTextAlign(TextAlignment.CENTER);
-            g.fillText("（无调用帧）", w / 2, h / 2);
+            g.fillText(placeholder != null ? placeholder : "（无调用帧）", w / 2, h / 2);
             return;
         }
         double y = HEAD_H;

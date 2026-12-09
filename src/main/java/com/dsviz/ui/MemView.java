@@ -70,6 +70,7 @@ public final class MemView extends Pane {
 
     private final Canvas canvas = new Canvas();
     private Event event;
+    private String placeholder;
 
     public MemView() {
         getChildren().add(canvas);
@@ -81,7 +82,15 @@ public final class MemView extends Pane {
     }
 
     public void render(Event e) {
+        this.placeholder = null;
         this.event = e;
+        redraw();
+    }
+
+    /** 清空并显示占位文字（新一次运行开始时用）。 */
+    public void clear(String text) {
+        this.placeholder = text;
+        this.event = null;
         redraw();
     }
 
@@ -98,7 +107,7 @@ public final class MemView extends Pane {
         g.fillRect(0, 0, w, h);
 
         if (event == null) {
-            hint(g, w, h, "运行后这里显示内存中的真实字节布局");
+            hint(g, w, h, placeholder != null ? placeholder : "运行后这里显示内存中的真实字节布局");
             return;
         }
 

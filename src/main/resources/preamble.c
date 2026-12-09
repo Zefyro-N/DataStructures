@@ -6,5 +6,6 @@ typedef int ElemType;
 #define OVERFLOW -2
 #define MAXSIZE 20
 #define NULL 0          /* 空指针；教材 return NULL; 要用它 */
+#define EOF (-1)         /* getchar() 读到结尾时的返回值 */
 #define TRUE 1
 #define FALSE 0

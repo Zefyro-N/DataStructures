@@ -9,103 +9,104 @@ import com.dsviz.core.check.DsvizError;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
- * {@code scanf} 的数据来源（TASK-0005 §三-1）。
+ * {@code scanf} / {@code getchar} 的数据来源（TASK-0005 §三-1、TASK-0006 §三-3）。
  *
- * <p>三种实现：
- * <ol>
- *   <li>{@link Prefilled} —— 启动配置里的 {@code "input": [...]} / {@code "inputText": "..."}，按序消费；
- *       用完了就报「预填数据已用完」，绝不静默补 0</li>
- *   <li>{@link Interactive} —— 引擎线程在这里阻塞，等 UI 输入一个值；期间可以中止</li>
- *   <li>{@link None} —— 没有提供任何输入（命令行/单测场景）；直接报清楚该怎么给</li>
- * </ol>
+ * <p>模型是**一条字符流 + 一个游标**（与 C 的 stdin 一致）：
+ * <ul>
+ *   <li>{@link #next(String, int)} 跳过前导空白后取一个"记号"（给 {@code %d %s} 用）</li>
+ *   <li>{@link #nextChar(int)} 取**一个字符**（给 {@code %c} 与 {@code getchar} 用），
+ *       不跳空白、也不吃掉后面的记号</li>
+ * </ul>
+ * 这样 {@code scanf("%d"); getchar(); scanf("%c");} 这种真实写法（先读数字、吃掉换行/空格、再读一个字符）
+ * 才能像在 C 里一样工作 —— 早期"getchar 自己吞掉整个记号队列"的写法会把后续 scanf 的数据吃掉。
  *
- * <p><b>确定性</b>：预填模式下同一份输入必然得到同一串帧；交互模式的结果取决于人，这是它的本性。
+ * <p>三种实现：{@link Prefilled}（预填、可复现）、{@link Interactive}（阻塞等 UI、可中止）、
+ * {@link None}（没给输入，报清楚怎么给）。
  */
 public interface InputSource {
 
     /**
-     * 取下一个记号。
+     * 取下一个记号（跳过前导空白）。
      *
-     * @param what 给用户看的说明（如 {@code "%d"}、变量名）
-     * @return 一个不含空白的记号
+     * @param what 给用户看的格式说明（如 {@code "%d"}）
+     * @param line 当前行号（用于报错文案）
      */
     String next(String what, int line) throws DsvizError;
+
+    /**
+     * 取下一个字符（不跳过空白）。
+     *
+     * @return 0..255；{@code -1} 表示输入已耗尽（EOF）
+     */
+    int nextChar(int line) throws DsvizError;
 
     /** 运行结束/中止时清理（交互实现负责唤醒等待线程）。 */
     default void close() {
     }
 
-    /** 启动配置里预填的数据。 */
+    /** 启动配置里预填的数据：一整段文本 + 游标。 */
     final class Prefilled implements InputSource {
 
-        private final Deque<String> tokens = new ArrayDeque<>();
-        private final boolean fromJson;
+        private final String text;
+        private int pos;
 
-        public Prefilled(List<String> items) {
-            this(items, false);
+        private Prefilled(String text) {
+            this.text = text == null ? "" : text;
         }
 
-        public Prefilled(List<String> items, boolean asWholeText) {
-            this.fromJson = asWholeText;
-            for (String it : items) {
-                addItem(it, asWholeText);
-            }
-        }
-
-        private void addItem(String it, boolean split) {
-            if (it == null) {
-                return;
-            }
-            if (split) {
-                for (String part : it.trim().split("\\s+")) {
-                    if (!part.isEmpty()) {
-                        tokens.add(part);
-                    }
-                }
-            } else {
-                tokens.add(it);
-            }
-        }
-
-        /** 整段文本（{@code inputText}）：按空白切成记号。 */
-        public static Prefilled ofText(String text) {
-            return new Prefilled(List.of(text == null ? "" : text), true);
-        }
-
+        /** {@code "input": ["1","30"]} —— 各项按空格拼成一条流。 */
         public static Prefilled ofValues(List<String> values) {
-            return new Prefilled(values, false);
+            return new Prefilled(String.join(" ", values == null ? List.of() : values));
+        }
+
+        /** {@code "inputText": "1 30 5"} —— 整段文本当作流。 */
+        public static Prefilled ofText(String text) {
+            return new Prefilled(text);
         }
 
         public boolean isEmpty() {
-            return tokens.isEmpty();
+            return text.isBlank();
         }
 
         @Override
         public String next(String what, int line) {
-            if (tokens.isEmpty()) {
+            while (pos < text.length() && Character.isWhitespace(text.charAt(pos))) {
+                pos++;
+            }
+            if (pos >= text.length()) {
                 throw DsvizError.runtime(line, 1,
                         "第 " + line + " 行：程序还需要输入（" + what + "），但预填数据已用完",
                         "在启动配置里补足 \"input\"（或 \"inputText\"），也可以改用交互模式手动输入。");
             }
-            return tokens.poll();
+            int start = pos;
+            while (pos < text.length() && !Character.isWhitespace(text.charAt(pos))) {
+                pos++;
+            }
+            return text.substring(start, pos);
         }
 
         @Override
-        public String toString() {
-            return "Prefilled" + (fromJson ? "" : "") + tokens;
+        public int nextChar(int line) {
+            if (pos >= text.length()) {
+                return -1;                     // EOF：让 while ((c=getchar()) != EOF) 正常结束
+            }
+            return text.charAt(pos++);
         }
     }
 
     /** 引擎阻塞等 UI 输入。 */
     final class Interactive implements InputSource {
 
-        private final java.util.concurrent.BlockingQueue<String> queue =
-                new java.util.concurrent.LinkedBlockingQueue<>();
+        private final BlockingQueue<String> queue = new LinkedBlockingQueue<>();
+        private final Deque<Character> buffer = new ArrayDeque<>();
         private volatile boolean aborted;
         private volatile boolean closed;
-        private volatile Runnable onWaiting;   // 通知界面"我在等输入"
+        private volatile Runnable onWaiting;
         private volatile String pendingWhat = "";
         private volatile int pendingLine = 0;
 
@@ -122,7 +123,25 @@ public interface InputSource {
             this.onWaiting = r;
         }
 
-        /** UI 交上来一个值。 */
+        /**
+         * 「到目前为止已经产生的帧」的取数口子（由 Driver 接上）。
+         *
+         * <p>用途：等待输入时视图要显示"已经执行到哪儿了"，而不是一片空白（TASK-0006 §三-2）。
+         * 此刻引擎线程正阻塞在 {@link #fill} 里，不会继续追加帧，所以这份快照是稳定的。
+         */
+        private volatile java.util.function.Supplier<java.util.List<com.dsviz.core.event.Event>>
+                partialFrames;
+
+        public void setPartialFrames(
+                java.util.function.Supplier<java.util.List<com.dsviz.core.event.Event>> s) {
+            this.partialFrames = s;
+        }
+
+        public java.util.List<com.dsviz.core.event.Event> partialFrames() {
+            return partialFrames == null ? java.util.List.of() : partialFrames.get();
+        }
+
+        /** UI 交上来一行。 */
         public void feed(String text) {
             queue.offer(text == null ? "" : text);
         }
@@ -133,37 +152,68 @@ public interface InputSource {
             queue.offer("\u0000ABORT");
         }
 
-        @Override
-        public String next(String what, int line) {
+        /** 缓冲区空时等用户输入一行，把它塞进字符缓冲。 */
+        private void fill(String what, int line) {
             pendingWhat = what;
             pendingLine = line;
             if (aborted) {
-                throw DsvizError.runtime(0, 0, "已中止", null);
+                throw DsvizError.runtime(line, 1, "已中止", null);
             }
             if (onWaiting != null) {
                 onWaiting.run();
             }
             while (true) {
                 try {
-                    String v = queue.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    String v = queue.poll(100, TimeUnit.MILLISECONDS);
                     if (v == null) {
                         if (aborted || closed) {
-                            throw DsvizError.runtime(0, 0, "已中止", null);
+                            throw DsvizError.runtime(line, 1, "已中止", null);
                         }
                         continue;
                     }
                     if ("\u0000ABORT".equals(v)) {
-                        throw DsvizError.runtime(0, 0, "已中止", null);
+                        throw DsvizError.runtime(line, 1, "已中止", null);
                     }
-                    if (onWaiting != null) {
-                        onWaiting = null;
+                    onWaiting = null;
+                    for (char c : v.toCharArray()) {
+                        buffer.add(c);
                     }
-                    return v.trim();
+                    buffer.add('\n');
+                    return;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    throw DsvizError.runtime(0, 0, "已中止", null);
+                    throw DsvizError.runtime(line, 1, "已中止", null);
                 }
             }
+        }
+
+        @Override
+        public String next(String what, int line) {
+            while (true) {
+                while (!buffer.isEmpty() && Character.isWhitespace(buffer.peek())) {
+                    buffer.poll();
+                }
+                if (buffer.isEmpty()) {
+                    fill(what, line);
+                    continue;
+                }
+                StringBuilder sb = new StringBuilder();
+                while (!buffer.isEmpty() && !Character.isWhitespace(buffer.peek())) {
+                    sb.append(buffer.poll());
+                }
+                if (sb.length() > 0) {
+                    return sb.toString();
+                }
+            }
+        }
+
+        @Override
+        public int nextChar(int line) {
+            if (buffer.isEmpty()) {
+                fill("getchar()", line);
+            }
+            Character c = buffer.poll();
+            return c == null ? -1 : c;
         }
 
         @Override
@@ -178,10 +228,17 @@ public interface InputSource {
     final class None implements InputSource {
 
         @Override
+        public int nextChar(int line) {
+            throw DsvizError.runtime(line, 1,
+                    "第 " + line + " 行：程序要读字符（getchar），但这次运行没有提供输入数据",
+                    "在「启动器 → 输入」里预填数据，或直接点「运行」用交互方式输入。");
+        }
+
+        @Override
         public String next(String what, int line) {
             throw DsvizError.runtime(line, 1,
                     "第 " + line + " 行：程序要读输入（" + what + "），但这次运行没有提供输入数据",
-                    "在「启动器 → 输入」里预填数据，或直接点「运行」用交互方式逐个输入。");
+                    "在「启动器 → 输入」里预填数据，或直接点「运行」用交互方式输入。");
         }
     }
 }

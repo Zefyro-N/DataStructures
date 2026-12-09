@@ -69,7 +69,7 @@ public class MainApp extends javafx.application.Application {
             "seq-search", "hash-linear", "hash-chain",
             "sort-insert", "sort-bininsert", "sort-bubble", "sort-quick",
             "sort-select", "sort-heap", "sort-merge",
-            "sort-demo-interactive");
+            "sort-demo-interactive", "getchar-echo");
 
     private final Player player = new Player();
     private int pendingFrame = 0;   // --frame=N 指定的目标帧（结果回来后再跳）
@@ -99,6 +99,8 @@ public class MainApp extends javafx.application.Application {
     private com.dsviz.core.runtime.InputSource.Interactive liveInput;
     /** --interactive：忽略配置里的预填数据，强制走交互输入（截图/演示用）。 */
     private boolean forceInteractive;
+    /** --paste-mode：假装是"粘贴进来的代码"——不带 entry、不带 view 提示（验证自动推断）。 */
+    private boolean pasteMode;
     /** 最近一次载入的示例/配置里带的预填输入（run() 重建配置时要带上，否则会丢）。 */
     private java.util.List<String> sampleInput = java.util.List.of();
     private String sampleInputText;
@@ -136,6 +138,7 @@ public class MainApp extends javafx.application.Application {
         loadSample(SAMPLES.get(0));
         sampleBox.setValue(SAMPLES.get(0));
         forceInteractive = getParameters().getRaw().contains("--interactive");
+        pasteMode = getParameters().getRaw().contains("--paste-mode");
         // --sample=bitree-inorder 之类的参数：方便截图取证 / 批量验证
         for (String a : getParameters().getRaw()) {
             if (a.startsWith("--sample=")) {
@@ -143,6 +146,11 @@ public class MainApp extends javafx.application.Application {
                 if (SAMPLES.contains(name)) {
                     loadSample(name);
                     sampleBox.setValue(name);
+                    if (pasteMode) {
+                        // 模拟粘贴：清掉入口与视图提示，只剩源码 + 预填输入
+                        entryBox.setValue("");
+                        argsArea.setText("");
+                    }
                 }
             }
         }
@@ -151,10 +159,10 @@ public class MainApp extends javafx.application.Application {
         Platform.runLater(() -> {
             run();
             if (getParameters().getRaw().contains("--perf")) {
-                Platform.runLater(this::runPerfProbe);
+                waitForFramesThen(this::runPerfProbe);
             }
             if (getParameters().getRaw().contains("--dump")) {
-                Platform.runLater(this::dumpLayout);
+                waitForFramesThen(this::dumpLayout);
             }
             if (getParameters().getRaw().contains("--freeze-probe")) {
                 Platform.runLater(this::runFreezeProbe);
@@ -468,6 +476,8 @@ public class MainApp extends javafx.application.Application {
 
     private void run() {
         stopPlay();
+        // 清空上一次运行的残留：换示例/重跑时右侧不能还挂着上一个程序的图（TASK-0006 §三-2）
+        clearViewsForRun();
         String code = editor.getText();
         boolean inject = injectHeader.isSelected();
         LaunchConfig cfg;
@@ -481,6 +491,10 @@ public class MainApp extends javafx.application.Application {
                 // 把示例自带的预填输入带上（rand/scanf 的示例多半靠它无人值守跑完）
                 cfg = new LaunchConfig(base.entry, java.util.Map.of(), base.raw(),
                         base.viewLayout, base.viewRoot, sampleInput, sampleInputText);
+            } else if (!sampleInput.isEmpty() || (sampleInputText != null && !sampleInputText.isBlank())) {
+                // 没有入口但有预填输入：粘贴场景下 main 自己会跑，输入仍要按序喂进去
+                cfg = new LaunchConfig(null, java.util.Map.of(), "{}", null, null,
+                        sampleInput, sampleInputText);
             } else {
                 cfg = LaunchConfig.none();
             }
@@ -498,9 +512,11 @@ public class MainApp extends javafx.application.Application {
         final com.dsviz.core.runtime.InputSource.Interactive interactive =
                 new com.dsviz.core.runtime.InputSource.Interactive();
         liveInput = interactive;
-        interactive.setOnWaiting(() -> javafx.application.Platform.runLater(
-                () -> showInputBar("等待输入（第 " + interactive.pendingLine()
-                        + " 行，格式 " + interactive.pendingWhat() + "）")));
+        interactive.setOnWaiting(() -> javafx.application.Platform.runLater(() -> {
+            showPartialFrames(interactive.partialFrames());
+            showInputBar("等待输入（第 " + interactive.pendingLine()
+                    + " 行，格式 " + interactive.pendingWhat() + "）");
+        }));
         // 有预填数据就交给引擎按序消费（无人值守可复现）；没有才走交互等待
         final com.dsviz.core.runtime.InputSource inputForRun =
                 (!forceInteractive && finalCfg != null && finalCfg.hasInput()) ? null : interactive;
@@ -597,6 +613,84 @@ public class MainApp extends javafx.application.Application {
                 Thread.currentThread().interrupt();
             }
         }, "dsviz-abort-probe").start();
+    }
+
+    /**
+     * 等这一轮运行结束（引擎在后台线程，帧是异步填进来的）再做诊断动作。
+     *
+     * <p>以前 `--perf` 直接 Platform.runLater 就测，靠运气赶上；加了"运行开始时清空"之后
+     * 它经常测到 0 帧。这里改成轮询：最多等 60 秒，帧数稳定后再执行。
+     */
+    private void waitForFramesThen(Runnable action) {
+        int[] ticks = {0};
+        Runnable[] poll = new Runnable[1];
+        poll[0] = () -> {
+            int n = player.size();
+            if (n == 0 && ++ticks[0] < 600) {
+                javafx.application.Platform.runLater(poll[0]);
+                return;
+            }
+            if (liveInput != null && inputBar != null && inputBar.isVisible()) {
+                return;                     // 还在等输入，诊断动作没法做
+            }
+            action.run();
+        };
+        javafx.application.Platform.runLater(poll[0]);
+    }
+
+    /** 新一次运行开始：三块画布 + 输出 + 进度条 + 状态栏全部重置为「运行中…」占位。 */
+    private void clearViewsForRun() {
+        String ph = "运行中…";
+        if (logicView != null) {
+            logicView.clear(ph);
+        }
+        if (memView != null) {
+            memView.clear(ph);
+        }
+        if (callView != null) {
+            callView.clear(ph);
+        }
+        if (outputArea != null) {
+            outputArea.setText("");
+        }
+        if (noteIndex != null) {
+            noteIndex.setText("#0");
+        }
+        if (noteText != null) {
+            noteText.setText("—");
+        }
+        // 关键顺序：先把播放器的帧列表清空，再动滑块 ——
+        // 滑块的监听器会调 renderCurrent()，如果 player 里还留着上一个程序的帧，
+        // 视图会立刻被"重画回"旧内容（这正是之前残留的原因）。
+        player.load(java.util.List.of());
+        if (seek != null) {
+            seek.setValue(0);
+            seek.setMax(1);
+            seek.setDisable(true);
+        }
+        if (counter != null) {
+            counter.setText("0 / 0");
+        }
+        hideInputBar();
+    }
+
+    /**
+     * 等待输入期间：把"引擎已经产生的帧"渲染出来（TASK-0006 §三-2 第 8 条）。
+     *
+     * <p>只显示、不改变播放器语义：仍要等整次运行结束才能拖动回放，
+     * 这里只是把游标停在最后一帧让用户看见进度。
+     */
+    private void showPartialFrames(java.util.List<com.dsviz.core.event.Event> frames) {
+        if (frames == null || frames.isEmpty()) {
+            return;
+        }
+        player.load(frames);
+        seek.setDisable(true);
+        seek.setMax(Math.max(1, frames.size() - 1));
+        player.last();
+        seek.setValue(frames.size());
+        renderCurrent();
+        setStatus("运行中 / 等待输入…（已执行 " + frames.size() + " 帧）");
     }
 
     /** 显示输入条（在 FX 线程调用）。 */

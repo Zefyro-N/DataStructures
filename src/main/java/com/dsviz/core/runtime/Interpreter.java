@@ -1046,7 +1046,10 @@ public final class Interpreter {
             }
             Ast.Expr target = c.args.get(argi++);
             LValue lv = addressTarget(target);
-            String raw = input.next("%" + conv, c.line);
+            // %c 读“一个字符”（不跳空白），其余格式符读“一个记号”——与 C 的 stdin 语义一致
+            String raw = conv == 'c'
+                    ? charToken(input.nextChar(c.line), c)
+                    : input.next("%" + conv, c.line);
             if (raw == null) {
                 break;
             }
@@ -1055,6 +1058,16 @@ public final class Interpreter {
             emit(Kind.SYSCALL, c.line, c.col, "读入 " + shown, null);
         }
         return Value.ofInt(count);
+    }
+
+    /** 把一个字符值包装成 {@link #writeScanned} 需要的"记号"；EOF 时按 0 处理并提示。 */
+    private String charToken(int code, Ast.Call c) {
+        if (code < 0) {
+            throw DsvizError.runtime(c.line, c.col,
+                    "scanf(\"%c\") 读到输入结尾（EOF）",
+                    "检查预填数据是否够用，或改用交互模式补充输入。");
+        }
+        return String.valueOf((char) code);
     }
 
     /** {@code &x} → x 的左值；{@code str}（数组）→ 数组本身。 */
@@ -1248,14 +1261,14 @@ public final class Interpreter {
     }
 
     /**
-     * {@code getchar()}：吃掉一个字符。
+     * {@code getchar()}：从**同一个** {@link InputSource} 取一个字符（TASK-0006 §三-3）。
      *
-     * <p>本工具的输入是"整词记号"（{@code %d}/{@code %s} 按空白切分），没有逐字符的流缓冲，
-     * 所以这里不消费记号，固定返回 {@code '\n'} —— 学生用它做的事（吃掉 scanf 后面的换行）
-     * 恰好就是"忽略一个换行符"，语义一致且不会把下一项输入吃掉。
+     * <p>以前恒返回 {@code '\n'}，于是书上常见的 {@code while ((c = getchar()) != EOF)} 会死循环——
+     * 那是"能跑但语义假"，比报错更危险。现在：预填模式按字符消费、交互模式等一行（同一条输入条、同样可中止），
+     * 耗尽返回 {@code EOF(-1)}，让循环能正常结束。
      */
     Value doGetchar(Ast.Call c) {
-        return Value.ofChar('\n');
+        return Value.ofInt(input.nextChar(c.line));
     }
 
     Value doPutchar(Ast.Call c) {

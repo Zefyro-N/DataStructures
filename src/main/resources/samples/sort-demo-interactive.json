@@ -1,5 +1,6 @@
 {
   "entry": "main",
   "args": {},
-  "input": ["1", "42"]
+  "input": ["1", "42"],
+  "view": { "layout": "BARS", "root": "b" }
 }

@@ -272,3 +272,30 @@ record Mark(String id, String text, String side) {}
 - 其余（new/delete、语法错、类型错）⇒ ②，带行号与改写建议
 
 语料在 `src/test/resources/corpus/`（7 份，只读，含 BOM），期望档位写在 `CorpusTest`。
+
+---
+
+## 14. 条形图自动推断与输入流模型（TASK-0006）
+
+### 14.1 推断顺序（宁可 NONE，也不画错）
+
+`LogicBuilder.doBuild()` 的顺序是**强信号优先**：`view` 提示 → TREE → GRAPH → GRID（含三元组表）→ LIST/VLIST
+→ **BARS（兜底之前）** → blockList。只有前面全部落空、且作用域里有一维 `int` 数组时才画柱子，
+所以树/图/矩阵/链表永远不会被误判成条形图（`BarsInferenceTest.noLayoutRegression` 对 36 个示例逐个钉住）。
+
+数组选择复用 `findIntArray`：本帧被写过 > 长度更大 > 声明顺序（确定，不依赖哈希顺序）。
+长度 > 64 只画前 64 根，caption 写 `共 n=<总长>`。
+
+### 14.2 输入是一条字符流，不是"记号队列"
+
+`InputSource` 的统一模型：一跳过前导空白取**记号**（`%d %s`），一取**一个字符**（`%c`、`getchar`）。
+两者共用同一个游标，所以 `scanf("%d"); getchar(); scanf("%c");` 与 C 一致。
+
+> 早期版本里 `getchar` 自己把整个记号队列吞掉，导致 `ex4-graph` 的 `scanf("%d %d") → getchar() → scanf("%c")`
+> 从第二个顶点起就读不到数据。这是"看起来能跑、其实语义假"的典型，已按字符流重做。
+
+### 14.3 视图不能留残影
+
+新一轮运行开始时先 `player.load(List.of())` 再动滑块（滑块监听器会触发重绘，顺序反了就会把旧帧画回去），
+然后三块画布显示「运行中…」占位。等待输入期间把**已产生的帧**渲染出来（`InputSource.Interactive.partialFrames`），
+所以用户看到的是"执行到哪儿了"，不是空白也不是上一个程序。

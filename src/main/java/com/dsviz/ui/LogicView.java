@@ -62,6 +62,7 @@ public final class LogicView extends Pane {
     private final Canvas canvas = new Canvas();
     private Event.Logic logic = Event.Logic.EMPTY;
     private List<Event.StatView> stats = List.of();
+    private String placeholder;
 
     public LogicView() {
         getChildren().add(canvas);
@@ -73,8 +74,21 @@ public final class LogicView extends Pane {
     }
 
     public void render(Event e) {
+        this.placeholder = null;
         this.logic = e == null ? Event.Logic.EMPTY : e.logic();
         this.stats = e == null || e.stats() == null ? List.of() : e.stats();
+        redraw();
+    }
+
+    /**
+     * 清空并显示占位文字（新一次运行开始时用）。
+     *
+     * <p>不清空的话，切到新示例时右侧还挂着上一个程序的图——答辩时最容易被当成"状态没洗干净"。
+     */
+    public void clear(String text) {
+        this.placeholder = text;
+        this.logic = Event.Logic.EMPTY;
+        this.stats = List.of();
         redraw();
     }
 
@@ -95,7 +109,7 @@ public final class LogicView extends Pane {
             g.setFont(F_CAP);
             g.setFill(CAPTION);
             g.setTextAlign(TextAlignment.CENTER);
-            g.fillText("（本帧没有可绘制的逻辑结构）", w / 2, h / 2);
+            g.fillText(placeholder != null ? placeholder : "（本帧没有可绘制的逻辑结构）", w / 2, h / 2);
             return;
         }
         if (L.caption() != null && !L.caption().isBlank()) {

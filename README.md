@@ -15,7 +15,7 @@
   2. **物理存储视图**：块起始地址、**每格地址**、块间「空闲」字节数、指针箭头、状态色（五项缺一不可）
   3. **调用栈视图**：帧逐层压入/弹出、当前帧高亮、递归深度；**帧多了自动滚动，不裁帧**
 - 底部播放条：首 / 上一步 / 播放 / 下一步 / 尾 / 拖动定位；`printf` 输出随帧回退
-- **44 个示例**（45 个 `.c` 文件）——示例清单见下表：
+- **45 个示例**（46 个 `.c` 文件）——示例清单见下表：
 
 | 分组 | 示例 |
 |---|---|
@@ -26,7 +26,7 @@
 | 图（4） | `mgraph-dfs` `mgraph-bfs` `algraph-dfs` `algraph-bfs` |
 | 查找 · 排序（10） | `seq-search`（带监视哨）`hash-linear`（线性探测）`hash-chain`（链地址）`sort-insert` `sort-bininsert` `sort-bubble` `sort-quick` `sort-select` `sort-heap` `sort-merge` |
 | 二叉排序树 · 平衡树（4） | `bst-create` `bst-search` `bst-delete`（叶子/单孩子/双孩子三况）`avl-rotate`（LL/RR/LR/RL 四种真实旋转） |
-| 真实作业样板（1） | `sort-demo-interactive`（Owner 本人作业：随机数据 + 菜单式 `scanf` + 六种排序 + 两种查找 + `%3d` 对齐） |
+| 真实作业样板（2） | `sort-demo-interactive`（Owner 本人作业：随机数据 + 菜单式 `scanf` + 六种排序 + 两种查找 + `%3d` 对齐）`getchar-echo`（`getchar`/`putchar` 逐字符回显） |
 | 递归（1） | `recursion-fact` |
 
 > 示例的**算法结果**有独立断言（`SampleSemanticsTest` + `SortSearchSemanticsTest`）：
@@ -44,7 +44,9 @@
 | **随机与时间** | `rand()` / `srand(x)` / `time(NULL)`。**默认种子 1，`time` 是运行内恒定值**，所以同一示例演示两遍必然一模一样（教师第二遍讲不能变成另一组数）。与 gcc 的 rand 不同是已知差异，差分测试排除含 rand 的用例 |
 | **格式** | `printf`：`%[flags][width][.prec]conv`，flags 支持 `- + 0` 空格，conv 支持 `d i u x X o c s f e g %`；`%3d` / `%-2d` / `%05d` / `%8.3f` 全部与 **gcc 8.1.0 逐字符相同** |
 | **语法** | 花括号初始化（含嵌套、短于长度）、带参宏 `#define MAX(a,b) …`、`enum`、复合赋值 `<<= >>= &= \|= ^= %=`、位运算 `<< >> & \| ^ ~`、`unsigned`、`string.h` 的 `strlen/strcpy/strcmp/strcat/memset`、`getchar/putchar` |
-| **容错** | 从 Visual Studio 复制来的 **UTF-8 BOM** 自动忽略；预置头补了 `NULL` |
+| **容错** | 从 Visual Studio 复制来的 **UTF-8 BOM** 自动忽略；预置头补了 `NULL` 与 `EOF` |
+| **`getchar` 语义** | 从**同一条输入流**取一个字符（不跳空白）：预填模式按字符消费 `inputText`，交互模式等一行（同一条输入条、同样可中止），耗尽返回 `EOF(-1)`（设 `#define EOF (-1)`），所以 `while ((c=getchar()) != EOF)` 能正常结束。`putchar` 写进同一份程序输出 |
+| **条形图自动推断** | 粘贴一段排序代码（**不需要 json、不需要 `view` 提示**）也会自动出现条形图：只要作用域里有一维 `int` 数组、且没有树/图/矩阵/链表这类更强信号。数组超过 **64** 个元素时只画前 64 个，标题注明总长 |
 | **三档判定** | 粘入/改动 500 ms 后，右下角出现角标：**① 可直接演示 / ② 需少量适配 / ③ 超出范围**（悬停看原因与改写建议）。纯静态判定（不执行代码），≤300 ms/份 |
 
 ### 诊断开关（排查用，不影响正常使用）

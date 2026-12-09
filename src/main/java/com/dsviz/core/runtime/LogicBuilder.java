@@ -37,6 +37,8 @@ import java.util.function.Function;
 public final class LogicBuilder {
 
     private static final int MAX_NODES = 64;
+    /** 条形图最多画多少根柱子（超过只画前面这些，caption 注明总长）。 */
+    private static final int MAX_BARS = 64;
 
     private final Mem mem;
     private final Map<String, LValue> vars;
@@ -125,6 +127,16 @@ public final class LogicBuilder {
             LValue seq = findSeqStruct();
             if (seq != null) {
                 return seqList(seq, hint == Event.Layout.VLIST);
+            }
+        }
+        // 兜底之前：没有任何更强结构信号时，一维 int 数组就画成条形图。
+        // 这一条是"粘自己的排序代码"的主路径——用户没有 json、没有 view 提示，
+        // 排序过程也必须看得见（TASK-0006 §三-1）。放在所有结构判定之后，
+        // 保证树/图/矩阵/链表永远不会被误判成柱子。
+        if (hint == null) {
+            Event.Logic barsAuto = bars(null);
+            if (barsAuto != null && barsAuto.layout() == Event.Layout.BARS) {
+                return barsAuto;
             }
         }
         return blockList();
@@ -486,8 +498,10 @@ public final class LogicBuilder {
             return Event.Logic.EMPTY;
         }
         CType.Arr at = (CType.Arr) arr.type();
-        int n = at.len;
-        int base = arr instanceof LValue.Cell ? arr.addr() : arr.addr();
+        int total = at.len;
+        // 柱子太多会糊成一片：只画前 MAX_BARS 个，并在 caption 里写清总长
+        int n = Math.min(total, MAX_BARS);
+        int base = arr.addr();
         int es = Math.max(1, at.elem.size());
         int[] v = new int[n];
         for (int i = 0; i < n; i++) {
@@ -536,8 +550,11 @@ public final class LogicBuilder {
                 marks.add(new Event.Mark(String.valueOf(idx), e.getKey(), "top"));
             }
         }
+        String span = total > n
+                ? "a[0.." + (n - 1) + "]（共 n=" + total + "，显示前 " + n + "）"
+                : "a[0.." + (n - 1) + "]";
         return new Event.Logic(Event.Layout.BARS, nodes, List.of(), marks,
-                "条形图 a[0.." + (n - 1) + "]　灰=未处理 黄=比较中 红=本帧写入 绿=已在最终位置");
+                "条形图 " + span + "　灰=未处理 黄=比较中 红=本帧写入 绿=已在最终位置");
     }
 
     /** 找一维整型数组变量：优先启动配置指定的名字，其次“本帧写过”的那个，最后取最长的一个。 */
