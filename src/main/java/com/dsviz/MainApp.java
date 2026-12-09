@@ -71,7 +71,7 @@ public class MainApp extends javafx.application.Application {
             "sort-select", "sort-heap", "sort-merge",
             "sort-demo-interactive", "getchar-echo",
             "graph-prim", "graph-kruskal", "graph-dijkstra", "graph-floyd",
-            "graph-topo", "graph-topo-cycle", "graph-critical");
+            "graph-topo", "graph-topo-cycle", "graph-critical", "ch05-huffman");
 
     private final Player player = new Player();
     private int pendingFrame = 0;   // --frame=N 指定的目标帧（结果回来后再跳）

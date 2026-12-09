@@ -49,14 +49,18 @@ public final class LogicBuilder {
     private final Set<Integer> wroteAddrs;
     /** 所有帧里的数组变量（含外层），条形图靠它找数组长度。 */
     private final Map<String, LValue> arrays;
+    /** 全局 + 所有帧的变量（内层覆盖外层），用于找外层帧里的循环下标。 */
+    private final Map<String, LValue> outer;
 
     private LogicBuilder(Mem mem, Map<String, LValue> vars,
-                        Map<String, LValue> arrays, Function<Integer, String> idOf,
+                        Map<String, LValue> arrays, Map<String, LValue> outer,
+                        Function<Integer, String> idOf,
                         java.util.function.IntPredicate isDone,
                         Set<Integer> readAddrs, Set<Integer> wroteAddrs) {
         this.mem = mem;
         this.vars = vars;
         this.arrays = arrays == null ? Map.of() : arrays;
+        this.outer = outer == null ? Map.of() : outer;
         this.idOf = idOf;
         this.isDone = isDone;
         this.readAddrs = readAddrs == null ? Set.of() : readAddrs;
@@ -72,13 +76,14 @@ public final class LogicBuilder {
      */
     public static Event.Logic build(Mem mem, Map<String, LValue> vars,
                                     Map<String, LValue> arrays,
+                                    Map<String, LValue> outer,
                                     Event.Layout hint, String root,
                                     Boolean directed,
                                     Function<Integer, String> idOf,
                                     java.util.function.IntPredicate isDone,
                                     Set<Integer> readAddrs, Set<Integer> wroteAddrs) {
         try {
-            return new LogicBuilder(mem, vars, arrays, idOf, isDone, readAddrs, wroteAddrs)
+            return new LogicBuilder(mem, vars, arrays, outer, idOf, isDone, readAddrs, wroteAddrs)
                     .doBuild(hint, root, directed);
         } catch (RuntimeException ex) {
             return Event.Logic.EMPTY;
@@ -794,7 +799,8 @@ public final class LogicBuilder {
                     continue;                        // 无向图：只画一次
                 }
                 String label = !weighted ? "" : String.valueOf(w[i][j]);
-                edges.add(new Event.Edge("v" + i, "v" + j, "graph", label));
+                edges.add(new Event.Edge("v" + i, "v" + j, "graph", label,
+                        dijkstraEdgeState(i, j, n)));
             }
         }
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
@@ -882,6 +888,105 @@ public final class LogicBuilder {
             }
         }
         return -1;
+    }
+
+    /**
+     * Kruskal 的边状态（从 {@code set[]} 推导，不看示例的 printf）。
+     *
+     * <ul>
+     *   <li>本帧正在判定的那条边（当前帧局部变量 {@code i} 指向的边）+ 本帧写过 {@code set[]} ⇒ {@code done}（选中）</li>
+     *   <li>正在判定、但本帧没写 set ⇒ {@code active}（这一帧正在判它）</li>
+     *   <li>两端已经连通 ⇒ {@code dim}（Kruskal 不会再选它，等同"被拒"）</li>
+     *   <li>其余 ⇒ {@code normal}</li>
+     * </ul>
+     */
+    private String kruskalEdgeState(int edgeIndex, int u, int v, int[] comp, int touchedV) {
+        if (comp == null) {
+            return "normal";
+        }
+        boolean judged = localInt("i") == edgeIndex;
+        boolean interior = u >= 0 && u < comp.length && v >= 0 && v < comp.length
+                && comp[u] == comp[v];
+        // 只有"真的发生了合并"才算选中：初始化时 set[i] = i 也是写 set[]，但那不是并集
+        int[] raw = intArray("set", comp.length);
+        boolean realUnion = touchedV >= 0 && raw != null && touchedV < raw.length
+                && raw[touchedV] != touchedV;
+        if (judged && realUnion) {
+            return "done";                 // 本帧刚把它并进生成树
+        }
+        if (judged && !interior) {
+            return "active";               // 正在判定（尚未决定）
+        }
+        if (interior) {
+            return "dim";                  // 两端已连通：会被拒
+        }
+        return "normal";
+    }
+
+    /**
+     * Dijkstra 的边状态（从 {@code dist[]} / {@code path[]} 推导）。
+     *
+     * <ul>
+     *   <li>本帧写过的 {@code dist[j]} 且 {@code path[j] == i} ⇒ {@code active}（正在松弛这条边）</li>
+     *   <li>{@code path[j] == i} 且 {@code dist[j] == dist[i] + w} ⇒ {@code done}（最短路树上的边）</li>
+     *   <li>其余 ⇒ {@code normal}</li>
+     * </ul>
+     */
+    private String dijkstraEdgeState(int i, int j, int n) {
+        int[] dist = intArray("dist", n);
+        int[] path = intArray("path", n);
+        if (dist == null || path == null || j >= path.length) {
+            return "normal";
+        }
+        if (path[j] != i) {
+            return "normal";
+        }
+        int distBase = arrBase("dist");
+        if (distBase > 0 && wroteAddrs.contains(distBase + j * 4)) {
+            return "active";               // 本帧刚松弛了 j
+        }
+        return "done";                     // j 的前驱是 i：这条边在最短路树上
+    }
+
+    /** 读一个整型局部/全局变量的值（找不到返回 Integer.MIN_VALUE 这种不可能的下标）。 */
+    private int localInt(String name) {
+        LValue lv = lookup(name);
+        if (lv == null || lv.type() != CType.INT) {
+            return Integer.MIN_VALUE;
+        }
+        return lv.get().asInt();
+    }
+
+    /** 读一个 int 数组（长度至少 n），找不到返回 null。 */
+    private int[] intArray(String name, int n) {
+        LValue lv = lookup(name);
+        if (lv == null || !(lv.type() instanceof CType.Arr a) || a.elem != CType.INT || a.len < n) {
+            return null;
+        }
+        int base = lv.addr();
+        int[] out = new int[a.len];
+        for (int i = 0; i < a.len; i++) {
+            out[i] = mem.readInt(base + i * Math.max(1, a.elem.size()));
+        }
+        return out;
+    }
+
+    /** int 数组的基址（找不到返回 -1）。 */
+    private int arrBase(String name) {
+        LValue lv = lookup(name);
+        return lv == null ? -1 : lv.addr();
+    }
+
+    /** 先查可见变量，再查外层帧（UnionSet 里要用到 Kruskal 的 i）。 */
+    private LValue lookup(String name) {
+        LValue lv = vars.get(name);
+        if (lv == null) {
+            lv = outer.get(name);
+        }
+        if (lv == null) {
+            lv = arrays.get(name);
+        }
+        return lv;
     }
 
     /** 读取全局 {@code visited[]} 数组（教材的图遍历/搜索都会用它）。 */
@@ -1098,7 +1203,8 @@ public final class LogicBuilder {
                 continue;
             }
             String label = !weighted ? "" : String.valueOf(triple[i][2]);
-            edges.add(new Event.Edge("v" + u, "v" + v, "graph", label));
+            edges.add(new Event.Edge("v" + u, "v" + v, "graph", label,
+                    kruskalEdgeState(i, u, v, comp, touchedV)));
         }
         boolean directed = directedOverride != null && directedOverride;
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),

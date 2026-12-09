@@ -1531,8 +1531,8 @@ public final class Interpreter {
         Set<Integer> wrote = mem.takeMarks(true);
         Set<Integer> read = mem.takeMarks(false);
         mem.setMarking(false);
-        Event.Logic logic = LogicBuilder.build(mem, visibleVars(), allArrayVars(), viewHint, viewRoot,
-                viewDirected, this::idOf, this::isNodeDone, read, wrote);
+        Event.Logic logic = LogicBuilder.build(mem, visibleVars(), allArrayVars(), allVarChain(),
+                viewHint, viewRoot, viewDirected, this::idOf, this::isNodeDone, read, wrote);
         List<Event.StatView> st = stats != null ? stats : new java.util.ArrayList<>();
         if (logic != null && logic.layout() == Event.Layout.BARS) {
             st.add(new Event.StatView("比较", String.valueOf(cmps)));
@@ -1543,6 +1543,22 @@ public final class Interpreter {
                 st, 1, logic);
         mem.setMarking(true);
         sink.emit(e);
+    }
+
+    /**
+     * 全局 + 所有帧的局部变量（内层覆盖外层，不按类型过滤）。
+     *
+     * <p>为什么需要：Kruskal 在 {@code UnionSet(ru,rv)} 里写 set[]，此时栈顶帧是 UnionSet，
+     * 而循环下标 {@code i} 在外层 Kruskal 帧里——只看栈顶就找不到它，边状态判不出来。
+     */
+    private Map<String, LValue> allVarChain() {
+        Map<String, LValue> out = new java.util.LinkedHashMap<>(globals);
+        java.util.List<Frame> chain = new java.util.ArrayList<>(frames);
+        java.util.Collections.reverse(chain);          // 外层 → 内层
+        for (Frame fr : chain) {
+            out.putAll(fr.locals);
+        }
+        return out;
     }
 
     /**

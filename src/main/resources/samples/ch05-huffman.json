@@ -1,0 +1,5 @@
+{
+  "entry": "main",
+  "args": {},
+  "view": { "layout": "TREE", "root": "HT" }
+}

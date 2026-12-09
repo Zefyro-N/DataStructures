@@ -65,8 +65,19 @@ public record Event(int seq, int line, int col, Kind kind,
     public record Node(String id, String label, String sub, String state) {
     }
 
-    /** 逻辑边。{@code kind}: next / prior / lchild / rchild / thread / link / graph。 */
-    public record Edge(String from, String to, String kind, String label) {
+    /**
+     * 逻辑边。{@code kind}: next / prior / lchild / rchild / thread / link / graph。
+     *
+     * <p>{@code state}（DESIGN v1.3 §A，Owner 批准）：{@code normal} / {@code active}（正在判定或松弛）/
+     * {@code done}（已选中：MST 边、已确定最短路的边）/ {@code dim}（被拒）/ {@code dead}。
+     * 与 {@code Node.state} 同一套语义：**由引擎从真实数组值推导，视图不得自行推断**。
+     */
+    public record Edge(String from, String to, String kind, String label, String state) {
+
+        /** 便捷构造：默认 {@code normal}，让既有调用点不必逐个改造。 */
+        public Edge(String from, String to, String kind, String label) {
+            this(from, to, kind, label, "normal");
+        }
     }
 
     /** 指针标注（如 head / top / front / rear / p）。{@code side}: top / bottom / left / right。 */

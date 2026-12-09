@@ -29,8 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class CorpusTest {
 
-    /** 语料 → 期望档位。 */
+    /** 语料 → 期望档位（16 份：7 份早期 + 9 份 Owner 提供的 AI 生成代码）。 */
     private static final Object[][] CORPUS = {
+            // ---- 早期 7 份 ----
             {"ex3-bintree.cpp", InputVerdict.Tier.READY},
             {"ex4-graph.cpp", InputVerdict.Tier.READY},
             {"ex5-sortsearch.cpp", InputVerdict.Tier.READY},
@@ -38,6 +39,16 @@ class CorpusTest {
             {"legacy-seqlist.cpp", InputVerdict.Tier.NEEDS_ADAPT},
             {"oop-cat.cpp", InputVerdict.Tier.OUT_OF_SCOPE},
             {"out-of-scope-file-io.c", InputVerdict.Tier.OUT_OF_SCOPE},
+            // ---- TASK-0008 新增 9 份（第 2–8 章） ----
+            {"ch02-linklist-delete.c", InputVerdict.Tier.READY},
+            {"ch03-bracket-stack.c", InputVerdict.Tier.READY},
+            {"ch03-circular-queue.c", InputVerdict.Tier.READY},
+            {"ch04-kmp.c", InputVerdict.Tier.READY},
+            {"ch05-bitree.c", InputVerdict.Tier.READY},
+            {"ch05-huffman.c", InputVerdict.Tier.READY},
+            {"ch06-bfs.c", InputVerdict.Tier.READY},
+            {"ch07-bst.c", InputVerdict.Tier.READY},
+            {"ch08-heapsort.c", InputVerdict.Tier.READY},
     };
 
     static String load(String name) {
@@ -50,7 +61,7 @@ class CorpusTest {
     }
 
     @Test
-    @DisplayName("7 份语料判定准确率 100%（档位与期望一一对应）")
+    @DisplayName("16 份语料判定准确率 100%（档位与期望一一对应）")
     void tiersAreCorrect() {
         StringBuilder report = new StringBuilder();
         int ok = 0;
@@ -63,12 +74,18 @@ class CorpusTest {
             assertEquals(expect, v.tier(), name + " 档位判错：\n" + InputVerdict.describe(v));
             ok++;
         }
-        assertEquals(7, ok, "语料份数必须是 7");
+        assertEquals(16, ok, "语料份数必须是 16");
     }
 
     @Test
-    @DisplayName("①档 4 份必须真跑完（无错误、帧数 > 0）")
+    @DisplayName("①档 13 份必须真跑完（无错误、帧数 > 0、stdout 非空）")
     void readyTierActuallyRuns() {
+        // TASK-0008 新增的 9 份：第 2–8 章，全部无输入、直接跑完
+        for (String n : new String[]{"ch02-linklist-delete", "ch03-bracket-stack",
+                "ch03-circular-queue", "ch04-kmp", "ch05-bitree", "ch05-huffman",
+                "ch06-bfs", "ch07-bst", "ch08-heapsort"}) {
+            assertRuns(n + ".c", List.of());
+        }
         // 输入：ex3 一棵树、ex4 5 点 4 边、ex5 与样板示例用菜单 1 + 关键字 42
         assertRuns("ex3-bintree.cpp", List.of("AB#D##C##"));
         assertRuns("ex4-graph.cpp", List.of("5", "4", "A", "B", "C", "D", "E",

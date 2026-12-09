@@ -138,14 +138,19 @@ public final class Parser {
         if (match(TokenKind.ASSIGN)) {
             init = parseInitializer();
         }
-        unit.decls.add(new Ast.VarDecl(d.line, d.col, d.name, d.type, init));
+        unit.decls.add(new Ast.VarDecl(d.line, d.col, d.name,
+                inferUnsizedLength(d.type, init, Token.of(TokenKind.IDENT, d.name, d.line, d.col), d.name),
+                init));
         while (match(TokenKind.COMMA)) {
             Declarator d2 = parseDeclarator(base);
             Ast.Expr init2 = null;
             if (match(TokenKind.ASSIGN)) {
                 init2 = parseInitializer();
             }
-            unit.decls.add(new Ast.VarDecl(d2.line, d2.col, d2.name, d2.type, init2));
+            unit.decls.add(new Ast.VarDecl(d2.line, d2.col, d2.name,
+                    inferUnsizedLength(d2.type, init2,
+                            Token.of(TokenKind.IDENT, d2.name, d2.line, d2.col), d2.name),
+                    init2));
         }
         expect(TokenKind.SEMI, "变量声明末尾缺少分号 ;");
     }
@@ -401,9 +406,10 @@ public final class Parser {
             }
             expect(TokenKind.RBRACKET, "数组下标缺少 ]");
             if (len < 0) {
-                // int a[] 作为形参 -> 退化为指针
+                // int a[]：长度待定。形参在 parseParam 里退化成指针；
+                // 变量声明则由初始化列表推断长度（见 inferUnsizedLength）。
                 CType inner = typeSuffix(ty, cx);
-                return new CType.Ptr(inner);
+                return new CType.Arr(inner, -1);
             }
             CType inner = typeSuffix(ty, cx);
             return new CType.Arr(inner, len);
@@ -479,6 +485,7 @@ public final class Parser {
         Declarator d = parseDeclarator(base);
         boolean isRef = d.type instanceof CType.Ref;
         CType ty = isRef ? ((CType.Ref) d.type).base : d.type;
+        ty = decayUnsizedParam(ty);
         // 函数指针类型里的形参可以无名（如 int (*visit)(int)），
         // 但函数定义必须给形参起名 —— 在 parseExternalDecl 里检查。
         return new Ast.Param(d.line, d.col, d.name, ty, isRef);
@@ -507,6 +514,50 @@ public final class Parser {
         return parseStmt();
     }
 
+    /** 形参里的 {@code int a[]} / {@code int a[][3]} 退化成指针（与 C 一致）。 */
+    private static CType decayUnsizedParam(CType t) {
+        if (t instanceof CType.Arr a && a.len < 0) {
+            CType inner = decayUnsizedParam(a.elem);
+            return new CType.Ptr(inner);
+        }
+        if (t instanceof CType.Arr a) {
+            return new CType.Arr(decayUnsizedParam(a.elem), a.len);
+        }
+        return t;
+    }
+
+    /**
+     * 给"省略长度"的数组按初始化列表推断长度（DESIGN v1.3 §B）。
+     *
+     * <p>{@code int a[] = {1,2,3};} ⇒ {@code int[3]}；{@code int m[][3] = {{1,2,3},{4,5,6}};} ⇒
+     * {@code int[2][3]}。长度必须写进类型，否则 {@code sizeof} 会算错（历史缺陷：sizeof 返回 4）。
+     */
+    private CType inferUnsizedLength(CType type, Ast.Expr init, Token at, String name) {
+        if (!(type instanceof CType.Arr a) || a.len >= 0) {
+            return type;
+        }
+        int len;
+        if (init instanceof Ast.InitList il) {
+            if (il.items.isEmpty()) {
+                throw DsvizError.compile(at.line(), at.col(),
+                        "数组 '" + name + "' 的初始化列表是空的，推不出长度",
+                        "要么写清长度：int a[3] = {...}; 要么至少给一个初值：int a[] = {0};");
+            }
+            len = il.items.size();
+        } else if (init instanceof Ast.StrLit sl) {
+            len = sl.value.length() + 1;          // 含结尾的 '\0'
+        } else if (init == null) {
+            throw DsvizError.compile(at.line(), at.col(),
+                    "数组 '" + name + "' 既没有长度也没有初值",
+                    "C 里 int a[] 必须配初始化列表：int a[] = {1, 2, 3};");
+        } else {
+            throw DsvizError.compile(at.line(), at.col(),
+                    "数组 '" + name + "' 省略了长度，但初值不是初始化列表",
+                    "省略长度时右值要写花括号：int a[] = {1, 2, 3};");
+        }
+        return new CType.Arr(inferUnsizedLength(a.elem, null, at, name), len);
+    }
+
     private Ast.Stmt parseLocalDecl() {
         CType base = parseTypeSpec();
         List<Ast.Decl> decls = new ArrayList<>();
@@ -516,7 +567,9 @@ public final class Parser {
             if (match(TokenKind.ASSIGN)) {
                 init = parseInitializer();
             }
-            decls.add(new Ast.VarDecl(d.line, d.col, d.name, d.type, init));
+            CType declType = inferUnsizedLength(d.type, init,
+                    Token.of(TokenKind.IDENT, d.name, d.line, d.col), d.name);
+            decls.add(new Ast.VarDecl(d.line, d.col, d.name, declType, init));
         } while (match(TokenKind.COMMA));
         expect(TokenKind.SEMI, "变量声明末尾缺少分号 ;");
         // 一条声明语句里的多个声明符属于同一个作用域，不能再包一层 Block

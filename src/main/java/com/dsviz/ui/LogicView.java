@@ -393,6 +393,16 @@ public final class LogicView extends Pane {
         }
     }
 
+    /** 边的状态色：active 红（正在判定/松弛）、done 绿（已选中）、dim 灰（被拒）。 */
+    private static Color edgeStateColor(String state) {
+        return switch (state) {
+            case "active" -> BOX_LINE_ACTIVE;
+            case "done" -> BOX_LINE_DONE;
+            case "dim" -> Color.web("#C3CBD6");
+            default -> EDGE_GRAPH;
+        };
+    }
+
     private static Color barColor(String state) {
         if (state == null) {
             return BAR_NORMAL;
@@ -531,14 +541,16 @@ public final class LogicView extends Pane {
             pos.put(L.nodes().get(i).id(), new double[]{
                     cx + r * Math.cos(ang) - 17, cy + r * Math.sin(ang) - 17, 34, 34});
         }
-        g.setStroke(EDGE_GRAPH);
-        g.setLineWidth(1.6);
         for (Event.Edge e : L.edges()) {
             double[] s = pos.get(e.from());
             double[] t = pos.get(e.to());
             if (s == null || t == null) {
                 continue;
             }
+            // 边状态由引擎给（DESIGN v1.3 §A）：视图只按 state 上色，不自行推断
+            String est = e.state() == null ? "normal" : e.state();
+            g.setStroke(edgeStateColor(est));
+            g.setLineWidth("normal".equals(est) ? 1.6 : 2.4);
             double x1 = s[0] + s[2] / 2;
             double y1 = s[1] + s[3] / 2;
             double x2 = t[0] + t[2] / 2;
@@ -569,8 +581,8 @@ public final class LogicView extends Pane {
                 g.fillRect(mx - tw / 2, my - 7.5, tw, 13);
                 g.setFill(EDGE_WEIGHT);
                 g.fillText(e.label(), mx, my + 3.5);
-                g.setStroke(EDGE_GRAPH);
-                g.setLineWidth(1.6);
+                g.setStroke(edgeStateColor(est));
+                g.setLineWidth("normal".equals(est) ? 1.6 : 2.4);
             }
         }
         for (Event.Node nd : L.nodes()) {

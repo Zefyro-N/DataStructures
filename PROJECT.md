@@ -335,3 +335,34 @@ record Mark(String id, String text, String side) {}
 `Event.Edge` 只有 `from/to/kind/label`，**没有 state 分量**。所以"选中边 = done / 被拒边 = dim"
 这一条无法在不改契约的前提下表达——按 TASK-0007 §三 的"停手上报"要求，本轮**没有扩契约**，
 顶点着色做了，边状态留作后续的契约扩展项（需要 Owner 批准）。
+
+---
+
+## 16. 数组省略长度与边状态（TASK-0008 / DESIGN v1.3）
+
+### 16.1 `int a[] = {…}` 为什么曾经是坏的
+
+`typeSuffix()` 过去把 `int a[]` 直接退化成 `Ptr(int)`（那是**形参**该有的行为），于是变量声明
+`int a[] = {1,2,3};` 的类型成了指针：`sizeof` 返回 4，`a[0]` 变成"把变量值当指针解引用"——
+而变量的值正好是首元素，所以报错地址等于 1/45/5 这种数，最难自查。
+
+现在的规则：
+- 词法/语法层把 `[]` 记成 `Arr(elem, -1)`（长度待定）
+- **形参**在 `parseParam` 里退化成指针（`decayUnsizedParam`）
+- **变量声明**在 `inferUnsizedLength` 里按初始化器补长度：初始化列表 ⇒ 元素个数；字符串 ⇒ 长度+1
+- 补不出（`{}` 空列表、`int a[];` 无初值、初值不是花括号）⇒ 准确报错，不再崩
+
+### 16.2 `Edge.state`（Owner 批准的第二次契约变更）
+
+`Event.Edge` 增第 5 分量 `String state`，并提供 4 参便捷构造委托到 `"normal"`，既有调用点无需改造。
+
+| 算法 | 推导依据 | 状态 |
+|---|---|---|
+| Kruskal | `set[]`（并查集）+ 外层帧的循环下标 `i` | 本帧真正发生合并的那条边 `done`；两端已连通 `dim`；正在判定 `active` |
+| Dijkstra | `dist[]` / `path[]` | 本帧写过 `dist[j]` 且 `path[j]==i` ⇒ `active`；`path[j]==i` ⇒ `done` |
+
+两条都**只看数组与局部变量**：把示例里所有 `printf` 删掉，状态照旧（有单测守着）。
+"真的发生合并"的判据是 `set[touched] != touched`——初始化 `set[i]=i` 也写 `set[]`，但那不是并集。
+
+> 取外层帧的变量：`Interpreter.allVarChain()`（全局 + 所有帧，内层覆盖外层）。
+> Kruskal 在 `UnionSet(ru,rv)` 里写 `set[]` 时栈顶帧是 `UnionSet`，循环下标 `i` 在外层帧里。
