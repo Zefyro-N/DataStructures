@@ -69,7 +69,9 @@ public class MainApp extends javafx.application.Application {
             "seq-search", "hash-linear", "hash-chain",
             "sort-insert", "sort-bininsert", "sort-bubble", "sort-quick",
             "sort-select", "sort-heap", "sort-merge",
-            "sort-demo-interactive", "getchar-echo");
+            "sort-demo-interactive", "getchar-echo",
+            "graph-prim", "graph-kruskal", "graph-dijkstra", "graph-floyd",
+            "graph-topo", "graph-topo-cycle", "graph-critical");
 
     private final Player player = new Player();
     private int pendingFrame = 0;   // --frame=N 指定的目标帧（结果回来后再跳）
@@ -101,6 +103,9 @@ public class MainApp extends javafx.application.Application {
     private boolean forceInteractive;
     /** --paste-mode：假装是"粘贴进来的代码"——不带 entry、不带 view 提示（验证自动推断）。 */
     private boolean pasteMode;
+    /** --view=LAYOUT[:root]：强制这一轮用某个布局（截图取证用，如 --view=GRID:tab）。 */
+    private String forcedView;
+    private String forcedRoot;
     /** 最近一次载入的示例/配置里带的预填输入（run() 重建配置时要带上，否则会丢）。 */
     private java.util.List<String> sampleInput = java.util.List.of();
     private String sampleInputText;
@@ -139,6 +144,14 @@ public class MainApp extends javafx.application.Application {
         sampleBox.setValue(SAMPLES.get(0));
         forceInteractive = getParameters().getRaw().contains("--interactive");
         pasteMode = getParameters().getRaw().contains("--paste-mode");
+        for (String a : getParameters().getRaw()) {
+            if (a.startsWith("--view=")) {
+                String v = a.substring("--view=".length());
+                int colon = v.indexOf(':');
+                forcedView = colon < 0 ? v : v.substring(0, colon);
+                forcedRoot = colon < 0 ? null : v.substring(colon + 1);
+            }
+        }
         // --sample=bitree-inorder 之类的参数：方便截图取证 / 批量验证
         for (String a : getParameters().getRaw()) {
             if (a.startsWith("--sample=")) {
@@ -490,7 +503,9 @@ public class MainApp extends javafx.application.Application {
                 LaunchConfig base = LaunchConfig.parse(json);
                 // 把示例自带的预填输入带上（rand/scanf 的示例多半靠它无人值守跑完）
                 cfg = new LaunchConfig(base.entry, java.util.Map.of(), base.raw(),
-                        base.viewLayout, base.viewRoot, sampleInput, sampleInputText);
+                        forcedView != null ? forcedView : base.viewLayout,
+                        forcedRoot != null ? forcedRoot : base.viewRoot,
+                        sampleInput, sampleInputText, base.viewDirected);
             } else if (!sampleInput.isEmpty() || (sampleInputText != null && !sampleInputText.isBlank())) {
                 // 没有入口但有预填输入：粘贴场景下 main 自己会跑，输入仍要按序喂进去
                 cfg = new LaunchConfig(null, java.util.Map.of(), "{}", null, null,

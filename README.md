@@ -2,7 +2,7 @@
 
 > **粘贴严蔚敏教材原样 C 代码 → 自研解释器真实执行 → 视图同步可视化**
 >
-> 课程设计题目 5（虚拟实验演示程序）。**P3 + 教学子集 v2：六种视图 + 44 个示例 + 真实课程代码可直接粘进来跑**。
+> 课程设计题目 5（虚拟实验演示程序）。**P4：六种视图 + 52 个示例（含 6 个图算法）+ 真实课程代码可直接粘进来跑**。
 
 ---
 
@@ -15,7 +15,7 @@
   2. **物理存储视图**：块起始地址、**每格地址**、块间「空闲」字节数、指针箭头、状态色（五项缺一不可）
   3. **调用栈视图**：帧逐层压入/弹出、当前帧高亮、递归深度；**帧多了自动滚动，不裁帧**
 - 底部播放条：首 / 上一步 / 播放 / 下一步 / 尾 / 拖动定位；`printf` 输出随帧回退
-- **45 个示例**（46 个 `.c` 文件）——示例清单见下表：
+- **52 个示例**（53 个 `.c` 文件）——示例清单见下表：
 
 | 分组 | 示例 |
 |---|---|
@@ -24,6 +24,7 @@
 | 数组与矩阵（4） | `matrix2d` `symmatrix` `sparse` `sparse-transpose`（教材 `num[]`/`cpot[]` 快速转置） |
 | 树（9） | `bitree-preorder` `bitree-inorder` `bitree-postorder` `bitree-level` `bitree-visit`（函数指针 `visit`）`threaded` `trilist` `seqtree` `huffman`（建树 + 编码 `HC[]`） |
 | 图（4） | `mgraph-dfs` `mgraph-bfs` `algraph-dfs` `algraph-bfs` |
+| 图算法（7） | `graph-prim`（`closedge[]`）`graph-kruskal`（边集数组 + 并查集）`graph-dijkstra`（`dist[]`/`path[]`）`graph-floyd`（`D` 矩阵）`graph-topo`（入度表）`graph-topo-cycle`（有环反例）`graph-critical`（`ve[]`/`vl[]`） |
 | 查找 · 排序（10） | `seq-search`（带监视哨）`hash-linear`（线性探测）`hash-chain`（链地址）`sort-insert` `sort-bininsert` `sort-bubble` `sort-quick` `sort-select` `sort-heap` `sort-merge` |
 | 二叉排序树 · 平衡树（4） | `bst-create` `bst-search` `bst-delete`（叶子/单孩子/双孩子三况）`avl-rotate`（LL/RR/LR/RL 四种真实旋转） |
 | 真实作业样板（2） | `sort-demo-interactive`（Owner 本人作业：随机数据 + 菜单式 `scanf` + 六种排序 + 两种查找 + `%3d` 对齐）`getchar-echo`（`getchar`/`putchar` 逐字符回显） |
@@ -46,6 +47,8 @@
 | **语法** | 花括号初始化（含嵌套、短于长度）、带参宏 `#define MAX(a,b) …`、`enum`、复合赋值 `<<= >>= &= \|= ^= %=`、位运算 `<< >> & \| ^ ~`、`unsigned`、`string.h` 的 `strlen/strcpy/strcmp/strcat/memset`、`getchar/putchar` |
 | **容错** | 从 Visual Studio 复制来的 **UTF-8 BOM** 自动忽略；预置头补了 `NULL` 与 `EOF` |
 | **`getchar` 语义** | 从**同一条输入流**取一个字符（不跳空白）：预填模式按字符消费 `inputText`，交互模式等一行（同一条输入条、同样可中止），耗尽返回 `EOF(-1)`（设 `#define EOF (-1)`），所以 `while ((c=getchar()) != EOF)` 能正常结束。`putchar` 写进同一份程序输出 |
+| **图的权重与方向** | 邻接矩阵里的数值就是**边权**（画在边中点）；矩阵**不对称即判定为有向**，箭头只画一个方向，反向边不会被 `i<j` 去重吃掉。可用 `"view": {"directed": true/false}` 覆盖 |
+| **算法表格** | `dist[]` / `indegree[]` / `ve[]`-`vl[]` 这类表由示例自己写成二维数组（`int tab[2][N]`），走现有 `GRID` 布局直接看，**没有新增面板**。截图取证可用 `--view=GRID:tab` 临时切到表格 |
 | **条形图自动推断** | 粘贴一段排序代码（**不需要 json、不需要 `view` 提示**）也会自动出现条形图：只要作用域里有一维 `int` 数组、且没有树/图/矩阵/链表这类更强信号。数组超过 **64** 个元素时只画前 64 个，标题注明总长 |
 | **三档判定** | 粘入/改动 500 ms 后，右下角出现角标：**① 可直接演示 / ② 需少量适配 / ③ 超出范围**（悬停看原因与改写建议）。纯静态判定（不执行代码），≤300 ms/份 |
 

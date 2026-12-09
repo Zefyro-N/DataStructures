@@ -73,38 +73,56 @@ public final class LogicBuilder {
     public static Event.Logic build(Mem mem, Map<String, LValue> vars,
                                     Map<String, LValue> arrays,
                                     Event.Layout hint, String root,
+                                    Boolean directed,
                                     Function<Integer, String> idOf,
                                     java.util.function.IntPredicate isDone,
                                     Set<Integer> readAddrs, Set<Integer> wroteAddrs) {
         try {
             return new LogicBuilder(mem, vars, arrays, idOf, isDone, readAddrs, wroteAddrs)
-                    .doBuild(hint, root);
+                    .doBuild(hint, root, directed);
         } catch (RuntimeException ex) {
             return Event.Logic.EMPTY;
         }
     }
 
-    private Event.Logic doBuild(Event.Layout hint, String root) {
+    private Event.Logic doBuild(Event.Layout hint, String root, Boolean directedOverride) {
         if (hint == Event.Layout.BARS) {
             return bars(root);
         }
         if (hint == Event.Layout.TREE || (hint == null && (anyVarHas("lchild") || anyVarHas("left")))) {
             return tree(findVar(hint == Event.Layout.TREE ? root : null, "lchild", "left", "lc"));
         }
-        if (hint == Event.Layout.GRAPH || (hint == null && anyVarHas("arcs"))) {
-            LValue lv = findVar(hint == Event.Layout.GRAPH ? root : null, "arcs", "vexs", "vertices");
-            if (lv != null) {
+        if (hint == Event.Layout.GRAPH || (hint == null
+                && (anyVarHas("arcs") || anyVarHas("vertices", "firstarc")))) {
+            LValue lv = findVar(hint == Event.Layout.GRAPH ? root : null,
+                    "arcs", "vexs", "vertices", "edges");
+            if (lv != null && asStruct(lv.type()) != null) {
                 CType.Struct st = asStruct(lv.type());
-                if (st != null && st.def.fields.containsKey("vertices")) {
-                    return graphAdjoint(lv);
+                if (st.def.fields.containsKey("vertices")) {
+                    return graphAdjoint(lv, directedOverride);
                 }
-                return graphMatrix(lv);
+                if (st.def.fields.containsKey("arcs")) {
+                    return graphMatrix(lv, directedOverride);
+                }
+                if (st.def.fields.containsKey("edges")
+                        && st.def.fields.get("edges").type instanceof CType.Arr ea
+                        && asStruct(ea.elem) != null) {
+                    return graphEdgeSet(lv, directedOverride);
+                }
             }
         }
-        if (hint == null && anyVarHas("vertices", "firstarc")) {
-            return graphAdjoint(findVar(null, "vertices"));
-        }
         if (hint == Event.Layout.GRID) {
+            // 先看 root 指定的是不是二维数组（Dijkstra 的 dist 表 / Floyd 的 D 矩阵都靠它）
+            if (root != null) {
+                LValue named = vars.get(root);
+                if (named == null) {
+                    named = arrays.get(root);
+                }
+                if (named != null && (is2D(named.type())
+                        || (asStruct(named.type()) != null && has2DField(asStruct(named.type()))))) {
+                    return grid(named);
+                }
+            }
             LValue twoD = findVar2D();
             if (twoD != null) {
                 return grid(twoD);
@@ -196,6 +214,16 @@ public final class LogicBuilder {
             }
         }
         return null;
+    }
+
+    /** 某结构体是否有二维数组字段。 */
+    private static boolean has2DField(CType.Struct st) {
+        for (FieldInfo f : st.def.fields.values()) {
+            if (is2D(f.type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean anyVar2DArray() {
@@ -684,7 +712,7 @@ public final class LogicBuilder {
 
     // ============================ 图（邻接矩阵） ============================
 
-    private Event.Logic graphMatrix(LValue lv) {
+    private Event.Logic graphMatrix(LValue lv, Boolean directedOverride) {
         CType.Struct st = asStruct(lv.type());
         if (st == null) {
             return blockList();
@@ -706,28 +734,154 @@ public final class LogicBuilder {
                 m = Math.min(m, declared);
             }
         }
+        int[][] w = new int[n][m];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < m; j++) {
+                w[i][j] = mem.readInt(base + arcs.offset + (i * stride + j) * 4);
+            }
+        }
+        boolean weighted = false;
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < m; j++) {
+                if (w[i][j] != 0 && w[i][j] != 1) {
+                    weighted = true;
+                }
+            }
+        }
+        // 对称与否必须"填满之后再比"：边填边比会把还没读到的格子当成 0
+        boolean symmetric = true;
+        for (int i = 0; i < n && symmetric; i++) {
+            for (int j = 0; j < m; j++) {
+                if (w[i][j] != w[j][i]) {
+                    symmetric = false;
+                    break;
+                }
+            }
+        }
+        // 方向：显式配置优先；否则"矩阵不对称 ⇒ 有向"（技术债 #3 的偿还点）
+        boolean directed = directedOverride != null ? directedOverride : !symmetric;
+
         Set<Integer> ptrs = pointerValues();
         List<Event.Node> nodes = new ArrayList<>();
         List<Event.Edge> edges = new ArrayList<>();
         boolean[] visited = visitedFlags(n);
+        int[] comp = components(n);                 // 并查集/集合数组推导出的连通块（可选）
+        int touchedV = touchedVertex();
 
         for (int i = 0; i < n && i < MAX_NODES; i++) {
             String label = String.valueOf((char) ('A' + i));
             if (vexs != null && vexs.type instanceof CType.Arr va) {
                 label = labelAt(base + vexs.offset + i * va.elem.size(), va.elem);
             }
-            nodes.add(new Event.Node("v" + i, label, "[" + i + "]", visited[i] ? "done" : "normal"));
+            String state = "normal";
+            if (visited[i]) {
+                state = "done";
+            } else if (comp != null) {
+                if (i == touchedV) {
+                    state = "active";
+                } else if (setSize(comp, comp[i]) > 1) {
+                    state = "done";                 // 已经并进某个多元素集合
+                }
+            }
+            nodes.add(new Event.Node("v" + i, label, "[" + i + "]", state));
         }
         for (int i = 0; i < n; i++) {
-            for (int j = i + 1; j < m; j++) {
-                int v = mem.readInt(base + arcs.offset + (i * stride + j) * 4);
-                if (v != 0) {
-                    edges.add(new Event.Edge("v" + i, "v" + j, "graph", ""));
+            for (int j = 0; j < m; j++) {
+                if (i == j || w[i][j] == 0) {
+                    continue;
                 }
+                if (!directed && j < i) {
+                    continue;                        // 无向图：只画一次
+                }
+                String label = !weighted ? "" : String.valueOf(w[i][j]);
+                edges.add(new Event.Edge("v" + i, "v" + j, "graph", label));
             }
         }
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
-                "逻辑结构：图（" + n + " 个顶点，" + edges.size() + " 条边）");
+                "逻辑结构：图（" + (directed ? "有向" : "无向") + "，" + n + " 个顶点，"
+                        + edges.size() + " 条边）");
+    }
+
+    /**
+     * 从示例自己的并查集数组（{@code set[]} / {@code parent[]} / {@code uf[]}）算出连通块编号。
+     *
+     * <p>没有这类数组就返回 null（图仍然照画，只是不做集合着色）。
+     */
+    private int[] components(int n) {
+        for (Map.Entry<String, LValue> e : vars.entrySet()) {
+            String name = e.getKey();
+            if (!name.equals("set") && !name.equals("parent") && !name.equals("uf")
+                    && !name.equals("father")) {
+                continue;
+            }
+            if (!(e.getValue().type() instanceof CType.Arr a) || a.len < n || a.elem != CType.INT) {
+                continue;
+            }
+            int base = e.getValue().addr();
+            int[] out = new int[n];
+            for (int i = 0; i < n; i++) {
+                int p = mem.readInt(base + i * a.elem.size());
+                int guard = 0;
+                while (p >= 0 && p < n && p != i && guard++ < n) {
+                    int np = mem.readInt(base + p * a.elem.size());
+                    if (np == p) {
+                        break;
+                    }
+                    i = i;
+                    p = np;
+                }
+                out[i] = (p >= 0 && p < n) ? p : i;
+            }
+            return out;
+        }
+        return null;
+    }
+
+    /** 变量名（按对象身份找；找不到返回 null）。 */
+    private String nameOf(LValue lv) {
+        for (Map.Entry<String, LValue> e : vars.entrySet()) {
+            if (e.getValue() == lv) {
+                return e.getKey();
+            }
+        }
+        for (Map.Entry<String, LValue> e : arrays.entrySet()) {
+            if (e.getValue() == lv) {
+                return e.getKey();
+            }
+        }
+        return null;
+    }
+
+    /** 某个集合里有多少个顶点（用于判断"已并入多元素集合"）。 */
+    private static int setSize(int[] comp, int root) {
+        int c = 0;
+        for (int v : comp) {
+            if (v == root) {
+                c++;
+            }
+        }
+        return c;
+    }
+
+    /** 本帧被写过的那个集合单元格对应的顶点下标（没有则 -1）。 */
+    private int touchedVertex() {
+        for (Map.Entry<String, LValue> e : vars.entrySet()) {
+            String name = e.getKey();
+            if (!name.equals("set") && !name.equals("parent") && !name.equals("uf")
+                    && !name.equals("father")) {
+                continue;
+            }
+            if (!(e.getValue().type() instanceof CType.Arr a) || a.elem != CType.INT) {
+                continue;
+            }
+            int base = e.getValue().addr();
+            for (int i = 0; i < a.len; i++) {
+                if (wroteAddrs.contains(base + i * a.elem.size())) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     /** 读取全局 {@code visited[]} 数组（教材的图遍历/搜索都会用它）。 */
@@ -750,7 +904,7 @@ public final class LogicBuilder {
 
     // ============================ 图（邻接表） ============================
 
-    private Event.Logic graphAdjoint(LValue lv) {
+    private Event.Logic graphAdjoint(LValue lv, Boolean directedOverride) {
         CType.Struct st = asStruct(lv.type());
         if (st == null) {
             return blockList();
@@ -771,18 +925,33 @@ public final class LogicBuilder {
         List<Event.Node> nodes = new ArrayList<>();
         List<Event.Edge> edges = new ArrayList<>();
         boolean[] visited = visitedFlags(n);
+        int[] comp = components(n);
+        int touchedV = touchedVertex();
+        boolean[][] has = new boolean[n][n];
+        int[][] weight = new int[n][n];
+
         for (int i = 0; i < n && i < MAX_NODES; i++) {
-            nodes.add(new Event.Node("v" + i,
-                    labelAt(base + verts.offset + i * vst.size(), vst.def.fields.get("data") == null
-                            ? CType.INT : vst.def.fields.get("data").type),
-                    "[" + i + "]", visited[i] ? "done" : "normal"));
+            String label = labelAt(base + verts.offset + i * vst.size(), vst.def.fields.get("data") == null
+                    ? CType.INT : vst.def.fields.get("data").type);
+            String state = "normal";
+            if (visited[i]) {
+                state = "done";
+            } else if (comp != null) {
+                if (i == touchedV) {
+                    state = "active";
+                } else if (setSize(comp, comp[i]) > 1) {
+                    state = "done";
+                }
+            }
+            nodes.add(new Event.Node("v" + i, label, "[" + i + "]", state));
+
             FieldInfo first = vst.def.fields.get("firstarc");
             if (first == null) {
                 continue;
             }
             int p = mem.readInt(base + verts.offset + i * vst.size() + first.offset);
             int guard = 0;
-            while (p != 0 && guard++ < MAX_NODES) {
+            while (p != 0 && guard++ < MAX_NODES * 2) {
                 Mem.Block b = mem.find(p);
                 if (b == null || !(b.type instanceof CType.Struct ast)) {
                     break;
@@ -793,15 +962,148 @@ public final class LogicBuilder {
                     break;
                 }
                 int j = mem.readInt(p + adj.offset);
-                // 无向图：每条边在两个顶点的链上各出现一次，这里按 i<j 去重
-                if (j >= 0 && j < n && i < j) {
-                    edges.add(new Event.Edge("v" + i, "v" + j, "graph", ""));
+                FieldInfo wf = ast.def.fields.get("weight");
+                int wt = wf == null ? 0 : mem.readInt(p + wf.offset);
+                if (j >= 0 && j < n) {
+                    has[i][j] = true;
+                    weight[i][j] = wt;
                 }
                 p = mem.readInt(p + nxt.offset);
             }
         }
+
+        boolean weighted = false;
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (has[i][j] && weight[i][j] != 0 && weight[i][j] != 1) {
+                    weighted = true;
+                }
+            }
+        }
+        // 方向：显式配置优先；否则"存在单向弧 ⇒ 有向"
+        boolean symmetric = true;
+        for (int i = 0; i < n && symmetric; i++) {
+            for (int j = 0; j < n; j++) {
+                if (has[i][j] != has[j][i]) {
+                    symmetric = false;
+                    break;
+                }
+            }
+        }
+        boolean directed = directedOverride != null ? directedOverride : !symmetric;
+
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (!has[i][j]) {
+                    continue;
+                }
+                if (!directed && j < i) {
+                    continue;                       // 无向图：一条边只画一次
+                }
+                String label = !weighted ? "" : String.valueOf(weight[i][j]);
+                edges.add(new Event.Edge("v" + i, "v" + j, "graph", label));
+            }
+        }
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
-                "逻辑结构：图的邻接表（顶点表 + 边结点链）");
+                "逻辑结构：图的邻接表（" + (directed ? "有向" : "无向") + "，" + n + " 个顶点，"
+                        + edges.size() + " 条边）");
+    }
+
+    /**
+     * 边集数组形态的图（Kruskal 的 {@code EdgeGraph}）：{@code vexs[]} + {@code edges[]{u,v,w}}。
+     *
+     * <p>每条边只存一次，所以不需要像邻接矩阵那样去重。
+     */
+    private Event.Logic graphEdgeSet(LValue lv, Boolean directedOverride) {
+        CType.Struct st = asStruct(lv.type());
+        if (st == null) {
+            return blockList();
+        }
+        int base = baseOf(lv);
+        FieldInfo vexs = st.def.fields.get("vexs");
+        FieldInfo efs = st.def.fields.get("edges");
+        if (efs == null || !(efs.type instanceof CType.Arr ea) || asStruct(ea.elem) == null) {
+            return blockList();
+        }
+        CType.Struct est = asStruct(ea.elem);
+        FieldInfo fu = est.def.fields.get("u");
+        FieldInfo fv = est.def.fields.get("v");
+        FieldInfo fw = est.def.fields.get("w");
+        if (fu == null || fv == null) {
+            return blockList();
+        }
+        int n = 0;
+        FieldInfo vnF = st.def.fields.get("vexnum");
+        if (vnF != null) {
+            n = mem.readInt(base + vnF.offset);
+        }
+        if (n <= 0 && vexs != null && vexs.type instanceof CType.Arr va) {
+            n = va.len;
+        }
+        int m = ea.len;
+        FieldInfo anF = st.def.fields.get("arcnum");
+        if (anF != null) {
+            int declared = mem.readInt(base + anF.offset);
+            if (declared > 0) {
+                m = Math.min(m, declared);
+            }
+        }
+        List<Event.Node> nodes = new ArrayList<>();
+        int[] comp = components(n);
+        int touchedV = touchedVertex();
+        int es = Math.max(1, ea.elem.size());
+        int ebase = base + efs.offset;
+        // 哪些顶点真的出现在边里（没出现的不画，避免 MAXV 的空位画一堆无名点）
+        boolean[] used = new boolean[Math.max(1, n)];
+        int[][] triple = new int[m][3];
+        for (int i = 0; i < m; i++) {
+            int u = mem.readInt(ebase + i * es + fu.offset);
+            int v = mem.readInt(ebase + i * es + fv.offset);
+            triple[i][0] = u;
+            triple[i][1] = v;
+            triple[i][2] = fw == null ? 0 : mem.readInt(ebase + i * es + fw.offset);
+            if (u >= 0 && u < used.length) {
+                used[u] = true;
+            }
+            if (v >= 0 && v < used.length) {
+                used[v] = true;
+            }
+        }
+        for (int i = 0; i < n && i < MAX_NODES; i++) {
+            String label = String.valueOf((char) ('A' + i));
+            if (vexs != null && vexs.type instanceof CType.Arr va) {
+                label = labelAt(base + vexs.offset + i * va.elem.size(), va.elem);
+            }
+            String state = "normal";
+            if (comp != null) {
+                if (i == touchedV) {
+                    state = "active";
+                } else if (setSize(comp, comp[i]) > 1) {
+                    state = "done";
+                }
+            }
+            nodes.add(new Event.Node("v" + i, label, "[" + i + "]", state));
+        }
+        boolean weighted = false;
+        for (int i = 0; i < m; i++) {
+            if (triple[i][2] != 0 && triple[i][2] != 1) {
+                weighted = true;
+            }
+        }
+        List<Event.Edge> edges = new ArrayList<>();
+        for (int i = 0; i < m; i++) {
+            int u = triple[i][0];
+            int v = triple[i][1];
+            if (u < 0 || v < 0 || u >= n || v >= n) {
+                continue;
+            }
+            String label = !weighted ? "" : String.valueOf(triple[i][2]);
+            edges.add(new Event.Edge("v" + u, "v" + v, "graph", label));
+        }
+        boolean directed = directedOverride != null && directedOverride;
+        return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
+                "逻辑结构：图（" + (directed ? "有向" : "无向") + "，边集数组，" + n + " 个顶点，"
+                        + edges.size() + " 条边）");
     }
 
     // ============================ 二维表格 ============================
@@ -849,7 +1151,8 @@ public final class LogicBuilder {
             }
         }
         return new Event.Logic(Event.Layout.GRID, nodes, List.of(), marks,
-                "逻辑结构：二维数组 a[" + rows + "][" + cols + "]（内存里是行主序的一维连续空间）");
+                "逻辑结构：二维数组 " + (nameOf(lv) == null ? "" : nameOf(lv) + " ")
+                        + "[" + rows + "][" + cols + "]（内存里是行主序的一维连续空间）");
     }
 
     // ============================ 顺序结构 ============================

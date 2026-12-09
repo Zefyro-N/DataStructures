@@ -160,6 +160,9 @@ public final class Driver {
 
         Interpreter interp = new Interpreter(new Budget(), recorder, PREAMBLE);
         interp.strictBounds = strictBounds;
+        if (cfg != null) {
+            interp.configureDirected(cfg.viewDirected);
+        }
         com.dsviz.core.runtime.InputSource src = input != null ? input : inputSourceOf(cfg);
         if (src instanceof com.dsviz.core.runtime.InputSource.Interactive ia) {
             // 等待输入时把"已产生的帧"给界面用：视图要显示执行到哪儿了，不能一片空白

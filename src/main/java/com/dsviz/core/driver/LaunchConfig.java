@@ -38,6 +38,8 @@ public final class LaunchConfig {
     public final String viewLayout;
     /** 逻辑视图的根变量名（如 T、L、G），可为 null。 */
     public final String viewRoot;
+    /** {@code "view": {"directed": true}} —— 强制按有向图绘制（null = 自动判定）。 */
+    public final Boolean viewDirected;
     /** 预填输入（{@code "input": ["1","30"]}）：按序消费，一项 = 一次 scanf 读入。 */
     public final List<String> inputValues;
     /** 预填输入（{@code "inputText": "1 30 5"}）：整段文本按空白切分。 */
@@ -49,12 +51,18 @@ public final class LaunchConfig {
 
     public LaunchConfig(String entry, Map<String, JsonNode> args, String raw,
                         String viewLayout, String viewRoot) {
-        this(entry, args, raw, viewLayout, viewRoot, List.of(), null);
+        this(entry, args, raw, viewLayout, viewRoot, List.of(), null, null);
     }
 
     public LaunchConfig(String entry, Map<String, JsonNode> args, String raw,
                         String viewLayout, String viewRoot,
                         List<String> inputValues, String inputText) {
+        this(entry, args, raw, viewLayout, viewRoot, inputValues, inputText, null);
+    }
+
+    public LaunchConfig(String entry, Map<String, JsonNode> args, String raw,
+                        String viewLayout, String viewRoot,
+                        List<String> inputValues, String inputText, Boolean viewDirected) {
         this.entry = entry;
         this.args = args;
         this.raw = raw;
@@ -62,6 +70,7 @@ public final class LaunchConfig {
         this.viewRoot = viewRoot;
         this.inputValues = inputValues == null ? List.of() : List.copyOf(inputValues);
         this.inputText = inputText;
+        this.viewDirected = viewDirected;
     }
 
     /** 有没有预填输入。 */
@@ -86,10 +95,14 @@ public final class LaunchConfig {
             // view 提示：{"layout":"TREE","root":"T"}
             String layout = null;
             String rootVar = null;
+            Boolean directed = null;
             JsonNode view = root.path("view");
             if (view.isObject()) {
                 layout = view.path("layout").asText(null);
                 rootVar = view.path("root").asText(null);
+                if (view.has("directed")) {
+                    directed = view.path("directed").asBoolean();
+                }
             } else if (view.isTextual()) {
                 layout = view.asText();
             }
@@ -102,7 +115,8 @@ public final class LaunchConfig {
                 inputValues.add(in.asText());
             }
             String inputText = root.path("inputText").asText(null);
-            return new LaunchConfig(entry, args, json, layout, rootVar, inputValues, inputText);
+            return new LaunchConfig(entry, args, json, layout, rootVar, inputValues, inputText,
+                    directed);
         } catch (IOException e) {
             throw DsvizError.compile(0, 0, "启动配置不是合法 JSON：" + e.getMessage(),
                     "检查逗号、引号与大括号是否配对。");
@@ -140,6 +154,11 @@ public final class LaunchConfig {
 
     /** 带预填输入的配置（测试与无人值守截图用）。 */
     public static LaunchConfig withInput(String entry, List<String> values) {
-        return new LaunchConfig(entry, Map.of(), "{}", null, null, values, null);
+        return new LaunchConfig(entry, Map.of(), "{}", null, null, values, null, null);
+    }
+
+    /** 强制有向/无向（测试与截图用）。 */
+    public static LaunchConfig withDirected(String entry, List<String> values, Boolean directed) {
+        return new LaunchConfig(entry, Map.of(), "{}", null, null, values, null, directed);
     }
 }

@@ -1,0 +1,5 @@
+{
+  "entry": "main",
+  "args": {},
+  "view": { "layout": "GRAPH", "root": "G" }
+}

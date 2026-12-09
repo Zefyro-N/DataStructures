@@ -1509,6 +1509,13 @@ public final class Interpreter {
 
     // ============================ 事件 ============================
 
+    /** {@code "view": {"directed": …}} 的覆盖值（null = 让引擎按矩阵对称性自动判）。 */
+    private Boolean viewDirected;
+
+    public void configureDirected(Boolean directed) {
+        this.viewDirected = directed;
+    }
+
     private boolean isNodeDone(int addr) {
         Integer owner = nodeOwner.get(addr);
         return owner != null && returnedFrames.contains(owner);
@@ -1525,7 +1532,7 @@ public final class Interpreter {
         Set<Integer> read = mem.takeMarks(false);
         mem.setMarking(false);
         Event.Logic logic = LogicBuilder.build(mem, visibleVars(), allArrayVars(), viewHint, viewRoot,
-                this::idOf, this::isNodeDone, read, wrote);
+                viewDirected, this::idOf, this::isNodeDone, read, wrote);
         List<Event.StatView> st = stats != null ? stats : new java.util.ArrayList<>();
         if (logic != null && logic.layout() == Event.Layout.BARS) {
             st.add(new Event.StatView("比较", String.valueOf(cmps)));

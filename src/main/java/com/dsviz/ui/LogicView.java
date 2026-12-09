@@ -43,6 +43,7 @@ public final class LogicView extends Pane {
     private static final Color EDGE_RCHILD = Color.web("#D97706");
     private static final Color EDGE_THREAD = Color.web("#7C4DD6");
     private static final Color EDGE_GRAPH = Color.web("#6B7D94");
+    private static final Color EDGE_WEIGHT = Color.web("#243447");
     private static final Color MARK = Color.web("#C21F3E");
     private static final Color CAPTION = Color.web("#8496AB");
     private static final Color GRID_LINE = Color.web("#CDD9E8");
@@ -63,6 +64,8 @@ public final class LogicView extends Pane {
     private Event.Logic logic = Event.Logic.EMPTY;
     private List<Event.StatView> stats = List.of();
     private String placeholder;
+    /** 当前图是否为有向图（由引擎的 caption 指明）。 */
+    private boolean directed;
 
     public LogicView() {
         getChildren().add(canvas);
@@ -515,6 +518,9 @@ public final class LogicView extends Pane {
     // ============================ GRAPH ============================
 
     private void drawGraph(GraphicsContext g, Event.Logic L, double w, double h) {
+        // 有向与否写在引擎给的 caption 里（"有向"/"无向"），视图不自行推断
+        this.directed = L.caption() != null && L.caption().contains("有向")
+                && !L.caption().contains("无向");
         int n = L.nodes().size();
         double cx = w / 2;
         double cy = h / 2 + 10;
@@ -543,6 +549,29 @@ public final class LogicView extends Pane {
             double ux = dx / len;
             double uy = dy / len;
             g.strokeLine(x1 + ux * 17, y1 + uy * 17, x2 - ux * 17, y2 - uy * 17);
+            // 有向图：在终点前画箭头（TASK-0007 §二-2）
+            if (this.directed) {
+                double ax = x2 - ux * 19;
+                double ay = y2 - uy * 19;
+                double a = Math.atan2(dy, dx);
+                double size = 9;
+                g.strokeLine(ax, ay, ax - size * Math.cos(a - 0.42), ay - size * Math.sin(a - 0.42));
+                g.strokeLine(ax, ay, ax - size * Math.cos(a + 0.42), ay - size * Math.sin(a + 0.42));
+            }
+            // 边权：画在边中点（略微沿法线偏移，避免压在线上）
+            if (e.label() != null && !e.label().isBlank()) {
+                double mx = (x1 + x2) / 2;
+                double my = (y1 + y2) / 2;
+                g.setFont(F_SUB);
+                g.setTextAlign(TextAlignment.CENTER);
+                g.setFill(Color.web("#FFFFFF"));
+                double tw = 6 + e.label().length() * 4.2;
+                g.fillRect(mx - tw / 2, my - 7.5, tw, 13);
+                g.setFill(EDGE_WEIGHT);
+                g.fillText(e.label(), mx, my + 3.5);
+                g.setStroke(EDGE_GRAPH);
+                g.setLineWidth(1.6);
+            }
         }
         for (Event.Node nd : L.nodes()) {
             double[] p = pos.get(nd.id());
@@ -583,28 +612,38 @@ public final class LogicView extends Pane {
         }
         boolean isTriple = !hdr.isEmpty();
 
+        // 列数必须取 sub 里"第二个"数字（"[行][列]" 的列）——
+        // 以前取第一个，于是 tab[2][8] 会被画成 8 行 2 列（转置了）
         int cols = 0;
+        int rowsFromSub = 0;
         if (isTriple) {
             cols = hdr.size();                     // 三元组表：列数 = 字段数（i/j/e）
         } else {
             for (Event.Node nd : L.nodes()) {
                 String sub = nd.sub();
-                if (sub != null && sub.startsWith("[")) {
-                    int close = sub.indexOf(']', 1);
+                if (sub == null || !sub.startsWith("[")) {
+                    continue;
+                }
+                int close = sub.indexOf(']', 1);
+                int open2 = sub.indexOf('[', 1);
+                int close2 = open2 > 0 ? sub.indexOf(']', open2 + 1) : -1;
+                try {
                     if (close > 1) {
-                        try {
-                            cols = Math.max(cols, Integer.parseInt(sub.substring(1, close)) + 1);
-                        } catch (NumberFormatException ignore) {
-                            // 忽略
-                        }
+                        rowsFromSub = Math.max(rowsFromSub, Integer.parseInt(sub.substring(1, close)) + 1);
                     }
+                    if (open2 > 0 && close2 > open2) {
+                        cols = Math.max(cols, Integer.parseInt(sub.substring(open2 + 1, close2)) + 1);
+                    }
+                } catch (NumberFormatException ignore) {
+                    // 忽略
                 }
             }
         }
         if (cols == 0) {
             cols = (int) Math.ceil(Math.sqrt(n));
         }
-        int rows = (int) Math.ceil(n / (double) cols);
+        int rows = rowsFromSub > 0 && cols > 0 && rowsFromSub * cols == n
+                ? rowsFromSub : (int) Math.ceil(n / (double) cols);
         double cw = Math.min(46, (w - 70) / Math.max(1, cols));
         double ch = Math.min(34, (h - 90) / Math.max(1, rows));
         double x0 = 52;

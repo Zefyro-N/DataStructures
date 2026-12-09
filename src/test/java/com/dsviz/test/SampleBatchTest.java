@@ -37,7 +37,9 @@ class SampleBatchTest {
             "seq-search", "hash-linear", "hash-chain",
             "sort-insert", "sort-bininsert", "sort-bubble", "sort-quick",
             "sort-select", "sort-heap", "sort-merge",
-            "sort-demo-interactive", "getchar-echo");
+            "sort-demo-interactive", "getchar-echo",
+            "graph-prim", "graph-kruskal", "graph-dijkstra", "graph-floyd",
+            "graph-topo", "graph-topo-cycle", "graph-critical");
 
     static Stream<String> samples() {
         return SAMPLES.stream();
