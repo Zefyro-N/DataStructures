@@ -436,3 +436,40 @@ UI ↔ core 之间只传 `AiRequest` / `AiResult` / `AiConfig` 三个普通对�
    仍为空则自动升到 16000 重试一次；报错文案会点明"模型把 token 全用在推理上"。
 3. **IPv4 偏好**：本机实测 JDK 会先试 IPv6 卡到超时（curl 却正常），`Launcher` 里默认设
    `java.net.preferIPv4Stack=true`；设 `DSVIZ_AI_NO_IPV4=1` 可关闭。
+
+---
+
+## 19. AI 代码适配（TASK-0011，P6-b）
+
+### 19.1 分工（谁能说"行"）
+
+| 环节 | 谁负责 | 说明 |
+|---|---|---|
+| 生成改写 | 模型（`AiTask.ADAPT_CODE`） | 只输出 `{code, changes}`，是**候选人** |
+| 自审 | 模型（`AiTask.ADAPT_REVIEW`） | 默认怀疑；`pass=false` 触发一次重生成 |
+| 能不能用 | **`core.verify.VerifyGate`** | G0–G6，判据全部来自项目自己的引擎 |
+
+`core/ai` 仍然**零 javafx**；`ui/AdaptDialog` 只渲染 `VerifyGate.Report` 与 `LineDiff`，不解析模型 JSON。
+
+### 19.2 为什么必须有 G0
+
+上一轮（P6-a）暴露的真实风险：整份代码输出极易撞 `max_tokens`。被截断的代码能通过
+"看起来像 C"的一切检查——只有 `finish_reason` 与真编译器能拦住。因此 **G0 排第一**，
+且 `finish_reason != stop` 时**不做任何猜测**，直接拒绝。
+
+### 19.3 预算
+
+`max_tokens = clamp(输入行数 × 40, 4000, 16000)`；被截断时**放大到 `min(16000, ×2+3000)` 重试一次**。
+带 reasoning 的模型（如 deepseek-v4.1-flash）一次思考约 3k token，死守 4000 会让整份代码写不完。
+
+### 19.4 G6（比提示词更严的一关）
+
+提示词只把"算法行不得改动"列为**测试条款**；这里把它做成**运行时闸门**，因为这是唯一能自动
+检查"AI 有没有偷改算法"的地方。放行条件：该行 `why` 提到不支持的写法；或该行是**删除型**改动
+且整批改动里有一处说明了"这是不支持的写法"（删文件 IO 分支时必然要删 `if`/`return`）。
+
+### 19.5 已知边界
+
+- 片段（无 `main`）过不了 G3 —— 与"没有入口无法演示"一致，不是 Gate 的缺陷。
+- 交互式程序在试运行时第 21 次 `scanf` 会被判"预填数据用完"；Gate 视其为**通过**并写明原因
+  （真机 stdin 会 EOF），否则所有含 `while (scanf(...)==1)` 的教材代码都会被误拦。

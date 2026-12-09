@@ -189,6 +189,14 @@ public class MainApp extends javafx.application.Application {
         }
         // --sample=bitree-inorder 之类的参数：方便截图取证 / 批量验证
         for (String a : getParameters().getRaw()) {
+            if (a.startsWith("--code-file=")) {
+                try {
+                    String path = a.substring("--code-file=".length());
+                    editor.setText(java.nio.file.Files.readString(java.nio.file.Path.of(path)));
+                } catch (Exception ex) {
+                    setStatus("--code-file 读取失败：" + ex.getMessage());
+                }
+            }
             if (a.startsWith("--sample=")) {
                 String name = a.substring("--sample=".length());
                 if (SAMPLES.contains(name)) {
@@ -222,6 +230,12 @@ public class MainApp extends javafx.application.Application {
                 }
                 if (a.equals("--ai-settings")) {
                     Platform.runLater(this::openAiSettings);
+                }
+                if (a.equals("--ai-adapt")) {
+                    Platform.runLater(this::triggerAiAdapt);
+                }
+                if (a.equals("--ai-adapt-autoapply")) {
+                    Platform.runLater(this::triggerAiAdaptAutoApply);
                 }
             }
             if (getParameters().getRaw().contains("--freeze-probe")) {
@@ -320,6 +334,7 @@ public class MainApp extends javafx.application.Application {
         aiPanel = new com.dsviz.ui.AiPanel();
         aiPanel.setConfig(aiConfig);
         aiPanel.setOnOpenSettings(this::openAiSettings);
+        aiPanel.setAdaptHooks(this::currentVerdict, injectHeader::isSelected, this::applyAdaptedCode);
 
         bottomTabs = new javafx.scene.control.TabPane();
         javafx.scene.control.Tab outTab = new javafx.scene.control.Tab("输出", outputPane());
@@ -798,6 +813,27 @@ public class MainApp extends javafx.application.Application {
         } catch (java.io.IOException e) {
             setStatus("写 ai-request.json 失败：" + e.getMessage());
         }
+        // TASK-0011：同时把"适配"请求体写出来，验收要看动态 max_tokens（§五-7）
+        var v = currentVerdict();
+        java.util.List<String> issues = new java.util.ArrayList<>();
+        for (var i : v.issues()) {
+            issues.add("第 " + i.line() + " 行：" + i.reason());
+        }
+        var adaptReq = new com.dsviz.core.ai.AdaptRequest(code, issues, java.util.List.of(),
+                false, false);
+        var adaptBody = com.dsviz.core.ai.Prompt.adaptBody(probe, adaptReq,
+                com.dsviz.core.ai.Prompt.tokenBudget(adaptReq.lines()));
+        try {
+            String adaptJson = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writerWithDefaultPrettyPrinter().writeValueAsString(adaptBody);
+            java.nio.file.Path out2 = java.nio.file.Path.of("target", "ai-request-adapt.json");
+            java.nio.file.Files.writeString(out2, adaptJson, java.nio.charset.StandardCharsets.UTF_8);
+            System.out.println("[ai-dump] " + out2.toAbsolutePath() + " bytes=" + adaptJson.length()
+                    + " max_tokens=" + adaptBody.get("max_tokens")
+                    + " lines=" + adaptReq.lines());
+        } catch (Exception e) {
+            System.out.println("[ai-dump] adapt 写盘失败：" + e.getMessage());
+        }
         javafx.application.Platform.runLater(() -> {
             javafx.application.Platform.exit();
             System.exit(0);
@@ -843,6 +879,13 @@ public class MainApp extends javafx.application.Application {
         }
     }
 
+    /** 切到底部「AI 助手」Tab。 */
+    private void selectAiTab() {
+        if (bottomTabs != null && aiTab != null) {
+            bottomTabs.getSelectionModel().select(aiTab);
+        }
+    }
+
     /** 打开 AI 设置对话框（确定后写盘只存地址与模型名，key 仅在内存）。 */
     private void openAiSettings() {
         var got = com.dsviz.ui.AiSettingsDialog.show(getWindow(), aiConfig);
@@ -875,6 +918,81 @@ public class MainApp extends javafx.application.Application {
     private void hideInputBar() {
         inputBar.setVisible(false);
         inputBar.setManaged(false);
+    }
+
+    // ===================== AI 代码适配（TASK-0011） =====================
+
+    /** 当前编辑器内容的三档判定（面板用它做 ①档保护；判定本身仍由 core 完成）。 */
+    private com.dsviz.core.driver.InputVerdict.Verdict currentVerdict() {
+        return com.dsviz.core.driver.InputVerdict.judge(editor.getText(),
+                injectHeader.isSelected());
+    }
+
+    /** 应用改写：写进编辑器，并**立刻重跑三档判定**（§三-5：界面要显示"改写后：①"）。 */
+    private void applyAdaptedCode(String code) {
+        editor.setText(code);
+        runVerdict();
+        setStatus("已应用 AI 改写（已重跑三档判定，见右下角角标）");
+    }
+
+    /** {@code --ai-adapt}：启动后自动走一次适配（跳过 ①档确认弹窗，仅供取证）。 */
+    private void triggerAiAdapt() {
+        if (aiPanel == null) {
+            return;
+        }
+        if (!aiConfig.configured()) {
+            setStatus("未配置模型：先用 --ai-config / --ai-model 与环境变量 DSVIZ_AI_KEY 配好");
+            return;
+        }
+        selectAiTab();
+        aiPanel.setCode(editor.getText());
+        aiPanel.adaptForTest();
+    }
+
+    /**
+     * {@code --ai-adapt-autoapply}：与界面同一条流水线，但**跳过对话框**直接应用（仅取证用）。
+     *
+     * <p>用途：证明"应用之后自动重跑三档判定"这条路径真的跑通；正常用户路径仍然是
+     * 对话框里点「应用到编辑器」。
+     */
+    private void triggerAiAdaptAutoApply() {
+        if (!aiConfig.configured() || aiPanel == null) {
+            setStatus("未配置模型，无法自动适配");
+            return;
+        }
+        selectAiTab();
+        String code = editor.getText();
+        var v = currentVerdict();
+        java.util.List<String> issues = new java.util.ArrayList<>();
+        for (var i : v.issues()) {
+            issues.add("第 " + i.line() + " 行：" + i.reason());
+        }
+        boolean ready = v.tier() == com.dsviz.core.driver.InputVerdict.Tier.READY;
+        if (ready) {
+            setStatus("这段代码已是①档，自动适配被拒（与界面「无需改写」一致）");
+            return;
+        }
+        var client = new com.dsviz.core.ai.AiClient(aiConfig);
+        var req = new com.dsviz.core.ai.AdaptRequest(code, issues, java.util.List.of(),
+                false, false);
+        Thread th = new Thread(() -> {
+            var outcome = com.dsviz.core.ai.AiAdaptPipeline.run(client, req);
+            var report = com.dsviz.core.verify.VerifyGate.check(outcome, code,
+                    injectHeader.isSelected());
+            javafx.application.Platform.runLater(() -> {
+                if (report.allPassed()) {
+                    editor.setText(outcome.code());
+                    runVerdict();
+                    setStatus("AI 适配：七关全过 → 已应用并重跑三档判定（"
+                            + outcome.calls() + " 次调用）");
+                } else {
+                    setStatus("AI 适配：未通过校验 → " + report.verdictLine());
+                }
+            });
+        }, "dsviz-ai-adapt-auto");
+        th.setDaemon(true);
+        th.start();
+        setStatus("AI 适配中…（生成 + 自审）");
     }
 
     private void showResult(Driver.RunResult r) {

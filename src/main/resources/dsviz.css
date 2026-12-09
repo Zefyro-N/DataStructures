@@ -99,3 +99,14 @@
     -fx-border-color: transparent transparent #d6dee9 transparent;
     -fx-padding: 6 10 6 10;
 }
+
+/* ===== TASK-0011：适配对话框的 diff 着色（红=删除行，绿=新增行） ===== */
+.code-area .diff-del {
+    -rtfx-background-color: #FDE7E5;
+    -fx-fill: #8B1A12;
+}
+
+.code-area .diff-ins {
+    -rtfx-background-color: #E4F6EA;
+    -fx-fill: #14622F;
+}

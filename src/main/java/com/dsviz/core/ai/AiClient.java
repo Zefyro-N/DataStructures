@@ -118,6 +118,33 @@ public final class AiClient {
     }
 
     /**
+     * 一次性补全（TASK-0011）：给定请求体，返回原始回答 + {@code finish_reason}。
+     *
+     * <p><b>不判空</b>：适配任务里"空回答"属于 G1 的业务失败，必须让调用方看到
+     * {@code finish_reason} 才能区分"截断"和"模型偷懒"。
+     */
+    public CompletableFuture<AiResult> complete(Map<String, Object> body) {
+        long t0 = System.nanoTime();
+        try {
+            return post(MAPPER.writeValueAsString(body), t0, true, true);
+        } catch (Exception e) {
+            return CompletableFuture.completedFuture(
+                    AiResult.fail(AiErrorKind.OTHER, e.getMessage(), 0));
+        }
+    }
+
+    /** 第一段：生成改写（{@code ADAPT_CODE}）。 */
+    public CompletableFuture<AiResult> adaptCode(AdaptRequest req, int maxTokens) {
+        return complete(Prompt.adaptBody(cfg, req, maxTokens));
+    }
+
+    /** 第二段：自审（{@code ADAPT_REVIEW}）。 */
+    public CompletableFuture<AiResult> reviewCode(AdaptRequest req, String rewritten,
+                                                  java.util.List<AiChange> changes, int maxTokens) {
+        return complete(Prompt.reviewBody(cfg, req, rewritten, changes, maxTokens));
+    }
+
+    /**
      * 测试连接：发一个 {@code max_tokens:1} 的 "ping"。
      *
      * <p>成功返回服务端回的模型名与实际延迟；失败返回分类（401/404/超时/DNS 各不相同）。
@@ -224,14 +251,14 @@ public final class AiClient {
             }
             String content = choices.get(0).path("message").path("content").asText("");
             String model = root.path("model").asText("");
+            String finish = choices.get(0).path("finish_reason").asText("");
             if (content.isBlank() && !allowEmptyContent) {
-                String reason = choices.get(0).path("finish_reason").asText("");
-                String why = "length".equals(reason)
+                String why = "length".equals(finish)
                         ? "回答是空的（模型把 token 全用在推理上，finish_reason=length）"
                         : "回答是空的";
                 return AiResult.fail(AiErrorKind.BAD_RESPONSE, why, ms);
             }
-            return AiResult.ok(content.trim(), model, ms);
+            return AiResult.ok(content.trim(), model, ms, finish);
         } catch (Exception e) {
             return AiResult.fail(AiErrorKind.BAD_RESPONSE, "返回不是 JSON", ms);
         }

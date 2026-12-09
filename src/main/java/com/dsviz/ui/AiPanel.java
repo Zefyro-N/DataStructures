@@ -4,12 +4,19 @@
  */
 package com.dsviz.ui;
 
+import com.dsviz.core.ai.AiAdaptPipeline;
 import com.dsviz.core.ai.AiClient;
 import com.dsviz.core.ai.AiConfig;
 import com.dsviz.core.ai.AiErrorKind;
 import com.dsviz.core.ai.AiRequest;
 import com.dsviz.core.ai.AiResult;
+import com.dsviz.core.ai.AdaptOutcome;
+import com.dsviz.core.ai.AdaptRequest;
+import com.dsviz.core.driver.InputVerdict;
+import com.dsviz.core.verify.VerifyGate;
 import javafx.application.Platform;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonType;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -38,6 +45,7 @@ public final class AiPanel extends BorderPane {
     private final TextArea result = new TextArea();
     private final TextField question = new TextField();
     private final Button explainBtn = new Button("解释这条错误");
+    private final Button adaptBtn = new Button("改写为可演示代码");
     private final Button cancelBtn = new Button("取消");
     private final Button settingsBtn = new Button("设置");
     private final Label status = new Label();
@@ -50,6 +58,12 @@ public final class AiPanel extends BorderPane {
     private int col;
     private State state = State.UNCONFIGURED;
     private Runnable onOpenSettings;
+    /** 三档判定来源（主界面注入；面板不自己判"能不能跑"，只转交）。 */
+    private java.util.function.Supplier<InputVerdict.Verdict> verdictSupplier;
+    /** 是否注入教材预置头（Gate 的 G2/G3 必须与编辑器的开关一致）。 */
+    private java.util.function.BooleanSupplier injectPreamble = () -> true;
+    /** 应用改写后的代码（主界面注入：写编辑器 + 重跑三档判定）。 */
+    private java.util.function.Consumer<String> onApply;
 
     public AiPanel() {
         result.setEditable(false);
@@ -61,6 +75,7 @@ public final class AiPanel extends BorderPane {
         HBox.setHgrow(question, Priority.ALWAYS);
 
         explainBtn.setOnAction(e -> explain());
+        adaptBtn.setOnAction(e -> adapt());
         cancelBtn.setOnAction(e -> cancel());
         settingsBtn.setOnAction(e -> {
             if (onOpenSettings != null) {
@@ -69,7 +84,7 @@ public final class AiPanel extends BorderPane {
         });
         status.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #5B6B80;");
 
-        HBox bottom = new HBox(8, question, explainBtn, cancelBtn, settingsBtn);
+        HBox bottom = new HBox(8, question, explainBtn, adaptBtn, cancelBtn, settingsBtn);
         bottom.setAlignment(Pos.CENTER_LEFT);
         bottom.setPadding(new Insets(6, 0, 0, 0));
 
@@ -116,8 +131,10 @@ public final class AiPanel extends BorderPane {
         boolean configured = config.configured();
         state = configured ? (result.getText().isBlank() ? State.IDLE : State.DONE) : State.UNCONFIGURED;
         explainBtn.setDisable(!configured || state == State.BUSY);
+        adaptBtn.setDisable(!configured || state == State.BUSY);
         cancelBtn.setDisable(state != State.BUSY);
         explainBtn.setText(configured ? "解释这条错误" : "未配置模型");
+        adaptBtn.setText(configured ? "改写为可演示代码" : "改写（未配置）");
         if (state == State.UNCONFIGURED) {
             status.setText("未配置模型：点「设置」填服务地址 / 模型名 / 密钥（密钥只存在内存里）");
         } else if (errorText.isBlank()) {
@@ -179,7 +196,137 @@ public final class AiPanel extends BorderPane {
 
     private void applyBusy(boolean busy) {
         explainBtn.setDisable(busy || !config.configured());
+        adaptBtn.setDisable(busy || !config.configured());
         cancelBtn.setDisable(!busy);
+    }
+
+    // ===================== 代码适配（TASK-0011） =====================
+
+    /** 主界面注入：给三档判定、取注入开关、接收应用结果。 */
+    public void setAdaptHooks(java.util.function.Supplier<InputVerdict.Verdict> verdict,
+                              java.util.function.BooleanSupplier injectPreamble,
+                              java.util.function.Consumer<String> onApply) {
+        this.verdictSupplier = verdict;
+        if (injectPreamble != null) {
+            this.injectPreamble = injectPreamble;
+        }
+        this.onApply = onApply;
+    }
+
+    /**
+     * 「改写为可演示代码」。
+     *
+     * <p><b>①档保护</b>：代码已可直接演示时，默认<b>不发请求</b>，只提示"无需改写"；
+     * 用户必须再点一次"强制优化"才放行，并在文案里写明"算法可能被改动"。
+     */
+    private void adapt() {
+        if (!config.configured()) {
+            status.setText("未配置模型：点「设置」先填服务地址 / 模型名 / 密钥。");
+            return;
+        }
+        if (code.isBlank()) {
+            status.setText("编辑器里没有代码：先粘贴一段 C 代码。");
+            return;
+        }
+        InputVerdict.Verdict v = verdictSupplier == null
+                ? InputVerdict.judge(code, injectPreamble.getAsBoolean())
+                : verdictSupplier.get();
+        boolean ready = v.tier() == InputVerdict.Tier.READY;
+        boolean force = false;
+        if (ready) {
+            Alert a = new Alert(Alert.AlertType.CONFIRMATION);
+            a.setTitle("无需改写");
+            a.setHeaderText("这段代码已可直接演示，无需改写");
+            javafx.scene.control.Label body = new javafx.scene.control.Label(
+                    "AI 改写有一定概率改动算法（循环边界、比较条件），而这段代码本来就能演示。"
+                            + "\n\n仍要改写吗？改写后请务必用右侧四视图对比运行过程。");
+            body.setWrapText(true);
+            body.setPrefWidth(430);
+            a.getDialogPane().setContent(body);
+            a.getDialogPane().setPrefWidth(470);
+            ButtonType forceBtn = new ButtonType("强制优化（算法可能被改动）",
+                    javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+            ButtonType cancelType = new ButtonType("取消", javafx.scene.control.ButtonBar.ButtonData.CANCEL_CLOSE);
+            a.getButtonTypes().setAll(cancelType, forceBtn);
+            var picked = a.showAndWait();
+            if (picked.isEmpty() || picked.get() != forceBtn) {
+                state = State.IDLE;
+                status.setText("已取消：这段代码已可直接演示（未发送任何请求）。");
+                return;
+            }
+            force = true;
+        }
+
+        java.util.List<String> issues = new java.util.ArrayList<>();
+        for (InputVerdict.Issue i : v.issues()) {
+            issues.add("第 " + i.line() + " 行：" + i.reason()
+                    + (i.advice() == null || i.advice().isBlank() ? "" : "（建议：" + i.advice() + "）"));
+        }
+        final AdaptRequest req = new AdaptRequest(code, issues, java.util.List.of(), force, ready);
+        final boolean inject = injectPreamble.getAsBoolean();
+
+        client = new AiClient(config);
+        state = State.BUSY;
+        applyBusy(true);
+        status.setText("改写中…（生成 + 自审共两次调用，点「取消」可中止）");
+
+        var task = new javafx.concurrent.Task<Object[]>() {
+            @Override
+            protected Object[] call() {
+                AdaptOutcome outcome = AiAdaptPipeline.run(client, req);
+                VerifyGate.Report report = VerifyGate.check(outcome, code, inject);
+                return new Object[]{outcome, report};
+            }
+        };
+        task.setOnSucceeded(e -> {
+            applyBusy(false);
+            state = State.DONE;
+            AdaptOutcome outcome = (AdaptOutcome) task.getValue()[0];
+            VerifyGate.Report report = (VerifyGate.Report) task.getValue()[1];
+            result.setText(describeAdapt(outcome, report));
+            status.setText(report.allPassed()
+                    ? "校验全部通过（" + outcome.calls() + " 次调用）：确认 diff 后可应用"
+                    : "校验未通过：" + report.verdictLine());
+            var picked = AdaptDialog.show(getScene() == null ? null : getScene().getWindow(),
+                    code, outcome, report);
+            if (picked.isPresent() && onApply != null) {
+                onApply.accept(picked.get());
+                status.setText("已应用改写（原文已变为新代码，三档判定已重跑）。");
+            } else if (picked.isEmpty()) {
+                status.setText(status.getText() + "　—　已放弃，原文未改动。");
+            }
+        });
+        task.setOnFailed(e -> {
+            applyBusy(false);
+            state = State.FAILED;
+            status.setText("改写失败：" + task.getException());
+        });
+        Thread th = new Thread(task, "dsviz-ai-adapt");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    /** 把适配结果压成面板文字（对话框里还有完整表格，这里只留摘要）。 */
+    private static String describeAdapt(AdaptOutcome o, VerifyGate.Report report) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(report.allPassed() ? "【校验通过】" : "【校验未通过】").append('\n');
+        sb.append(report.verdictLine()).append('\n').append('\n');
+        for (VerifyGate.Gate g : report.gates()) {
+            sb.append(g.level()).append(' ').append(g.level().title()).append("　")
+                    .append(g.status().label()).append("　").append(g.detail()).append('\n');
+        }
+        if (!o.reviewProblems().isEmpty()) {
+            sb.append('\n').append("【自审提出的问题】").append('\n');
+            for (String p : o.reviewProblems()) {
+                sb.append("- ").append(p).append('\n');
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    /** 诊断开关用：直接发起一次适配（跳过 ①档确认弹窗由主界面控制）。 */
+    public void adaptForTest() {
+        adapt();
     }
 
     /** 诊断开关用：直接发起一次解释（正常路径是用户点按钮）。 */

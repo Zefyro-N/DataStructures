@@ -186,4 +186,184 @@ public final class Prompt {
     public static int fewShotCount() {
         return FEW_SHOTS.size();
     }
+
+    // ===================== 代码适配（TASK-0011） =====================
+
+    /** 适配任务的 system prompt 首行标记（mock 与测试据此路由）。 */
+    public static final String ADAPT_MARK = "【适配任务 ADAPT_CODE】";
+    /** 自审任务的 system prompt 首行标记。 */
+    public static final String REVIEW_MARK = "【自审任务 ADAPT_REVIEW】";
+
+    /** 适配任务的输出契约。 */
+    private static final String ADAPT_FORMAT = """
+            只输出一个 JSON 对象，不要输出任何解释文字、不要用 Markdown 围栏：
+
+            {"code": "<完整改写后的源码，用 \\n 换行>",
+             "changes": [{"line": <原文件行号，整数>, "before": "<原文这一行>", "after": "<改写后这一行>", "why": "<为什么改>"}]}
+
+            code 必须是**从第一行到最后一行完整**、能直接编译运行的程序；
+            changes 里每一条对应一处改动，before 与 after 必须是真实存在的那一行文本。
+            """;
+
+    /** 适配任务的禁令（TASK-0011 §三-1）。 */
+    private static final String ADAPT_RULES = """
+            绝对禁止（违反任意一条都算失败）：
+            1. 不得改动算法逻辑：控制流、循环边界、比较条件、递归结构一律保持原样。
+            2. 不得插入任何调试用 printf / 打印语句（除了程序原本就有的输出）。
+            3. 不得使用下面"不支持清单"里的任何语法。
+            4. 只改使它无法运行的部分：能跑的代码原样保留，不做风格调整、不改名字、不删注释。
+            5. 不要输出解释文字、不要输出 Markdown 围栏、不要输出 JSON 之外的任何东西。
+            6. 如果这段代码本身已经能运行，就原样返回，并把 changes 给成空数组。
+            """;
+
+    /** 适配任务的少样本（2 个：VLA → 常量；C++ new/delete → malloc/free）。 */
+    private static final List<String[]> ADAPT_SHOTS = List.of(
+            new String[]{
+                    """
+                    int main() {
+                        int n = 5; int i;
+                        int a[n];
+                        for (i = 0; i < n; i++) a[i] = i * 2;
+                        printf("%d", a[4]);
+                        return 0;
+                    }
+                    """,
+                    """
+                    {"code": "int main() {\\n    int n = 5; int i;\\n    int a[100];\\n    for (i = 0; i < n; i++) a[i] = i * 2;\\n    printf(\"%d\", a[4]);\\n    return 0;\\n}\\n",
+                     "changes": [{"line": 3, "before": "    int a[n];", "after": "    int a[100];", "why": "int a[n] 是变长数组（VLA），本工具不支持；改成常量长度 100，循环边界 n 保持不变"}]}
+                    """},
+            new String[]{
+                    """
+                    #include <iostream>
+                    using namespace std;
+                    int main() {
+                        int *p = new int(3);
+                        cout << *p << endl;
+                        delete p;
+                        return 0;
+                    }
+                    """,
+                    """
+                    {"code": "#include <stdio.h>\\n#include <stdlib.h>\\nint main() {\\n    int *p = (int *)malloc(sizeof(int));\\n    *p = 3;\\n    printf(\"%d\\n\", *p);\\n    free(p);\\n    return 0;\\n}\\n",
+                     "changes": [{"line": 4, "before": "    int *p = new int(3);", "after": "    int *p = (int *)malloc(sizeof(int));\\n    *p = 3;", "why": "本工具不做 C++：new 改为 malloc + 赋值"}, {"line": 5, "before": "    cout << *p << endl;", "after": "    printf(\"%d\\n\", *p);", "why": "cout 改成 printf"}, {"line": 6, "before": "    delete p;", "after": "    free(p);", "why": "delete 改成 free"}]}
+                    """});
+
+    /** 自审任务的四问（TASK-0011 §三-2 逐条回答）。 */
+    private static final String REVIEW_FORMAT = """
+            只输出一个 JSON 对象，不要输出任何解释文字、不要用 Markdown 围栏：
+
+            {"pass": true 或 false,
+             "problems": ["<具体问题 1>", "<具体问题 2>"]}
+
+            你必须逐条检查并据此决定 pass：
+            ① 是否使用了"不支持清单"里的语法？
+            ② 是否改动了算法逻辑（控制流 / 循环边界 / 比较条件 / 递归结构）？
+            ③ 是否有语法错误（括号、分号、声明顺序、类型不匹配）？
+            ④ 改动是否最小（能跑的部分是否原样保留、有没有多余的风格改写或调试 printf）？
+            四条全部通过才 pass=true；任意一条不通过就 pass=false，并把具体问题写进 problems。
+            """;
+
+    /** 适配任务的 system prompt。 */
+    public static String adaptSystemPrompt() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(ADAPT_MARK).append('\n');
+        sb.append("你是「DSViz 数据结构虚拟实验演示平台」的代码适配助手。\n");
+        sb.append("这个平台用自己实现的 C 教学子集解释器执行代码。学生的代码在别处能跑，")
+                .append("但用了本平台不支持的写法时，你把它改成**在本平台能跑**的等价代码。\n");
+        sb.append("你只改写法，不改算法：学生的算法步骤、循环边界、比较条件必须原样保留。\n\n");
+        sb.append("=== 本平台支持的写法（能力清单，全文） ===\n").append(SUPPORTED).append('\n');
+        sb.append("=== 本平台不支持的写法（能力清单，全文） ===\n").append(UNSUPPORTED).append('\n');
+        sb.append("=== 输出契约（严格 JSON） ===\n").append(ADAPT_FORMAT).append('\n');
+        sb.append("=== 禁令 ===\n").append(ADAPT_RULES).append('\n');
+        sb.append("=== 示例 ===\n");
+        int i = 1;
+        for (String[] s : ADAPT_SHOTS) {
+            sb.append("--- 示例 ").append(i++).append("：输入代码 ---\n").append(s[0]).append('\n');
+            sb.append("--- 示例 ").append(i - 1).append("：输出 ---\n").append(s[1]).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 自审任务的 system prompt。 */
+    public static String reviewSystemPrompt() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(REVIEW_MARK).append('\n');
+        sb.append("你是严格的代码审查员。有人把学生的 C 代码改写成了「能在本平台跑」的版本，")
+                .append("你要判断这次改写是否可接受。\n");
+        sb.append("默认怀疑：拿不准就 pass=false。\n\n");
+        sb.append("=== 本平台支持的写法（能力清单，全文） ===\n").append(SUPPORTED).append('\n');
+        sb.append("=== 本平台不支持的写法（能力清单，全文） ===\n").append(UNSUPPORTED).append('\n');
+        sb.append("=== 输出契约（严格 JSON） ===\n").append(REVIEW_FORMAT).append('\n');
+        return sb.toString();
+    }
+
+    /** 适配任务的 user 消息。 */
+    public static String adaptUserMessage(AdaptRequest req) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【三档判定给出的问题】\n").append(req.issuesText()).append('\n');
+        if (!req.problems().isEmpty()) {
+            sb.append("【上一轮自审提出的问题，这次必须全部改掉】\n")
+                    .append(req.problemsText()).append('\n');
+        }
+        sb.append("【原代码】\n```c\n").append(req.code()).append("\n```\n");
+        sb.append("\n请按要求输出 JSON。\n");
+        return sb.toString();
+    }
+
+    /** 自审任务的 user 消息。 */
+    public static String reviewUserMessage(AdaptRequest req, String rewritten,
+                                           List<AiChange> changes) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【原代码】\n```c\n").append(req.code()).append("\n```\n\n");
+        sb.append("【改写后的代码】\n```c\n").append(rewritten).append("\n```\n\n");
+        sb.append("【改写者自述的改动】\n");
+        if (changes.isEmpty()) {
+            sb.append("(没有列出改动)\n");
+        } else {
+            for (AiChange c : changes) {
+                sb.append("- 第 ").append(c.line()).append(" 行：").append(c.before().trim())
+                        .append("  →  ").append(c.after().trim())
+                        .append("（理由：").append(c.why()).append("）\n");
+            }
+        }
+        sb.append("\n请逐条检查并输出 JSON。\n");
+        return sb.toString();
+    }
+
+    /**
+     * 适配任务的 max_tokens：<b>按输入行数动态算</b>（TASK-0011 §三-4 ②）。
+     *
+     * <p>输出的是整份代码，行数越多输出越长；沿用解释任务的 8000 死值会撞上限被截断。
+     * 下限 4000、上限 16000。
+     */
+    public static int tokenBudget(int inputLines) {
+        long want = Math.max(4000L, (long) Math.max(1, inputLines) * 40L);
+        return (int) Math.min(16000L, want);
+    }
+
+    /** 适配请求体。 */
+    public static Map<String, Object> adaptBody(AiConfig cfg, AdaptRequest req, int maxTokens) {
+        return body(cfg, adaptSystemPrompt(), adaptUserMessage(req), maxTokens);
+    }
+
+    /** 自审请求体（同样走动态预算）。 */
+    public static Map<String, Object> reviewBody(AiConfig cfg, AdaptRequest req, String rewritten,
+                                                List<AiChange> changes, int maxTokens) {
+        return body(cfg, reviewSystemPrompt(), reviewUserMessage(req, rewritten, changes),
+                maxTokens);
+    }
+
+    private static Map<String, Object> body(AiConfig cfg, String system, String user, int maxTokens) {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("model", cfg.model);
+        b.put("messages", List.of(msg("system", system), msg("user", user)));
+        b.put("temperature", 0);
+        b.put("max_tokens", maxTokens);
+        return b;
+    }
+
+    /** 适配少样本条数（测试断言用）。 */
+    public static int adaptShotCount() {
+        return ADAPT_SHOTS.size();
+    }
 }
