@@ -586,3 +586,31 @@ mainSplit(SplitPane 水平)
 
 `--size=WxH`、`--ui=left-collapsed|call-collapsed|panel-overlay|panel-docked|bottom-compact|bottom-collapsed`、
 `--layout-probe`（把三列实际像素打到 stdout 与 `target/layout-probe.txt`）。
+
+---
+
+## 24. UI B2：右侧三 Tab + 设置页 + 布局持久化（TASK-0016）
+
+### 24.1 分工修正（避免同一信息多处展示）
+
+| 区域 | 内容 |
+|---|---|
+| 底部 | **只放输出**（去掉 Tab 栏） |
+| 右侧 | 详情 / 日志 / AI |
+
+AI 是**搬家不是改造**：`AiPanel` 原封不动挂进右侧「AI 助手」Tab，七关闸门与 diff 流程零改动。
+
+### 24.2 两个存储文件（刻意分开）
+
+| 文件 | 内容 | 损坏时 |
+|---|---|---|
+| `%APPDATA%\StructView\layout.json` | 左栏/竖条宽与折叠、底部三态、面板模式与宽、窗口尺寸 | 静默回落默认值 |
+| `%APPDATA%\StructView\settings.json` | 恢复上次示例、字号、AI 模块开关 | 静默回落默认值 |
+
+**`apiKey` 在类型层面就不存在**（`SettingsStore.Settings` 没有这个字段；密钥仍只在内存/环境变量里）。
+
+### 24.3 实测踩到的三个坑
+
+1. **折叠只换子节点不改 divider**：视觉上"代码栏折叠了"，但 SplitPane 仍按 716px 分配 → 中央宽度一点没变。必须同时 `setDividerPositions(44/总宽)`。
+2. **竖条宽度靠 divider 比例会被"上一次的宽度"带偏**：直接给 `callStrip` 设 pref/min/max = 150/180 + `dividerPositions(1.0)` 才稳定。
+3. **布局早期宽度为 0**：`applyResponsive` 必须 `width < 1200` 直接返回，否则启动瞬间会把左栏误折叠；落定后 400ms 再算一次校正竖条。

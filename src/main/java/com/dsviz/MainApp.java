@@ -95,8 +95,12 @@ public class MainApp extends javafx.application.Application {
     private Slider seek;
     private Label counter;
     /** 底部 Tab 与 AI 面板（TASK-0010）。 */
-    private javafx.scene.control.TabPane bottomTabs;
-    private javafx.scene.control.Tab aiTab;
+    private Region outputHolder;
+    private Label spaceLabel;
+    private final com.dsviz.ui.LayoutStore layoutStore = new com.dsviz.ui.LayoutStore();
+    private final com.dsviz.ui.SettingsStore settingsStore = new com.dsviz.ui.SettingsStore();
+    private com.dsviz.ui.SettingsStore.Settings settings =
+            com.dsviz.ui.SettingsStore.Settings.defaults();
     private com.dsviz.ui.AiPanel aiPanel;
     private javafx.scene.control.Button aiButton;
     private com.dsviz.core.ai.AiConfig aiConfig = com.dsviz.core.ai.AiConfig.load();
@@ -186,6 +190,11 @@ public class MainApp extends javafx.application.Application {
         stage.setMinWidth(1280);
         stage.setMinHeight(800);
 
+        settings = settingsStore.load();
+        applySettings();
+        var savedLayout = layoutStore.load();
+        javafx.application.Platform.runLater(() -> applyLayout(savedLayout));
+
         loadSample(SAMPLES.get(0));
         sampleBox.setValue(SAMPLES.get(0));
         forceInteractive = getParameters().getRaw().contains("--interactive");
@@ -267,6 +276,10 @@ public class MainApp extends javafx.application.Application {
         } else {
             stage.setMaximized(true);
         }
+        stage.setOnCloseRequest(ev -> {
+            layoutStore.save(snapshotLayout());
+            settingsStore.save(settings);
+        });
         stage.show();
         Platform.runLater(() -> {
             run();
@@ -301,8 +314,10 @@ public class MainApp extends javafx.application.Application {
                 }
             }
             if (getParameters().getRaw().contains("--layout-probe")) {
-                javafx.application.Platform.runLater(() -> javafx.application.Platform.runLater(
-                        this::printLayoutProbe));
+                javafx.animation.PauseTransition delay =
+                        new javafx.animation.PauseTransition(javafx.util.Duration.millis(1500));
+                delay.setOnFinished(ev2 -> printLayoutProbe());
+                delay.play();
             }
             if (getParameters().getRaw().contains("--freeze-probe")) {
                 Platform.runLater(this::runFreezeProbe);
@@ -349,6 +364,18 @@ public class MainApp extends javafx.application.Application {
                         ev.consume();
                     }
                 }
+                case B -> {
+                    if (ev.isControlDown()) {
+                        setLeftCollapsed(!leftCollapsed);
+                        ev.consume();
+                    }
+                }
+                case J -> {
+                    if (ev.isControlDown()) {
+                        cycleBottomState();
+                        ev.consume();
+                    }
+                }
                 default -> {
                 }
             }
@@ -359,6 +386,9 @@ public class MainApp extends javafx.application.Application {
     private void applyUiState(String spec) {
         for (String raw : spec.split(",")) {
             String st = raw.trim();
+            if (st.startsWith("tab-")) {
+                st = "ui-" + st;
+            }
             switch (st) {
                 case "left-collapsed" -> javafx.application.Platform.runLater(
                         () -> setLeftCollapsed(true));
@@ -372,12 +402,28 @@ public class MainApp extends javafx.application.Application {
                 });
                 case "panel-overlay" -> javafx.application.Platform.runLater(
                         () -> setSidePanelMode("OVERLAY"));
+                case "ui-tab-detail" -> javafx.application.Platform.runLater(
+                        () -> sidePanel.selectDetail());
+                case "ui-tab-log" -> javafx.application.Platform.runLater(
+                        () -> sidePanel.selectLog());
+                case "ui-tab-ai" -> javafx.application.Platform.runLater(
+                        () -> sidePanel.selectAi());
                 case "panel-docked" -> javafx.application.Platform.runLater(
                         () -> setSidePanelMode("DOCKED"));
                 case "bottom-compact" -> javafx.application.Platform.runLater(
                         () -> applyBottomState(BottomState.COMPACT));
                 case "bottom-collapsed" -> javafx.application.Platform.runLater(
                         () -> applyBottomState(BottomState.COLLAPSED));
+                case "settings" -> javafx.application.Platform.runLater(this::openSettings);
+                case "save-layout" -> javafx.application.Platform.runLater(() -> {
+                    javafx.application.Platform.runLater(() -> {
+                        layoutStore.save(snapshotLayout());
+                        settingsStore.save(settings);
+                        System.out.println("[layout] saved -> " + layoutStore.file());
+                        javafx.application.Platform.exit();
+                        System.exit(0);
+                    });
+                });
                 default -> {
                 }
             }
@@ -518,12 +564,17 @@ public class MainApp extends javafx.application.Application {
             panelMenu.getItems().add(mi);
         }
 
+        javafx.scene.control.MenuItem resetItem = new javafx.scene.control.MenuItem("恢复默认布局");
+        resetItem.setOnAction(e -> resetLayout());
+        panelMenu.getItems().add(new javafx.scene.control.SeparatorMenuItem());
+        panelMenu.getItems().add(resetItem);
+
         settingsBtn = new Button("⚙ 设置");
         settingsBtn.setTooltip(new javafx.scene.control.Tooltip("设置页在 B2 提供（本批先占位）"));
-        settingsBtn.setOnAction(e -> setStatus("设置页在 B2 提供（B1 只做骨架）"));
+        settingsBtn.setOnAction(e -> openSettings());
 
         leftToggle = new Button("◀");
-        leftToggle.setTooltip(new javafx.scene.control.Tooltip("折叠 / 展开代码区"));
+        leftToggle.setTooltip(new javafx.scene.control.Tooltip("折叠 / 展开代码栏（Ctrl+B）"));
         leftToggle.setOnAction(e -> setLeftCollapsed(!leftCollapsed));
 
         Region grow = new Region();
@@ -575,12 +626,8 @@ public class MainApp extends javafx.application.Application {
         aiPanel.setOnOpenSettings(this::openAiSettings);
         aiPanel.setAdaptHooks(this::currentVerdict, injectHeader::isSelected, this::applyAdaptedCode);
 
-        bottomTabs = new javafx.scene.control.TabPane();
-        javafx.scene.control.Tab outTab = new javafx.scene.control.Tab("输出", outputPane());
-        aiTab = new javafx.scene.control.Tab("AI 助手", aiPanel);
-        bottomTabs.getTabs().addAll(outTab, aiTab);
-        bottomTabs.setTabClosingPolicy(javafx.scene.control.TabPane.TabClosingPolicy.UNAVAILABLE);
-        bottomTabs.setMinHeight(80);
+        // 底部只放输出（TASK-0016 §三-2：去掉 Tab 栏，AI/详情/日志都归右侧面板）
+        outputHolder = outputPane();
 
         // ---------- 左列：代码区（可折叠为 44px 图标条） ----------
         VBox leftTop = new VBox(preamble, launcher);
@@ -596,7 +643,7 @@ public class MainApp extends javafx.application.Application {
         railText.setStyle("-fx-font-size: 12px; -fx-text-fill: #1A4AA8; -fx-font-weight: bold;");
         Button railOpen = new Button("▶");
         railOpen.setStyle("-fx-font-size: 11px; -fx-padding: 0 2 0 2;");
-        railOpen.setTooltip(new javafx.scene.control.Tooltip("展开代码区"));
+        railOpen.setTooltip(new javafx.scene.control.Tooltip("展开代码栏（Ctrl+B）"));
         railOpen.setOnAction(e -> setLeftCollapsed(false));
         leftRail = new VBox(8, railOpen, new StackPane(railText));
         leftRail.setAlignment(Pos.CENTER);
@@ -623,10 +670,9 @@ public class MainApp extends javafx.application.Application {
         SplitPane.setResizableWithParent(callStrip, Boolean.FALSE);
 
         // ---------- 右侧辅助面板（B1 只做骨架，内容留空，B2 填） ----------
-        sidePanel = new com.dsviz.ui.SidePanel();
+        sidePanel = new com.dsviz.ui.SidePanel(() -> setSidePanelMode("HIDDEN"));
         sidePanel.setPrefWidth(380);
-        sidePanel.setMinWidth(380);
-        sidePanel.setMaxWidth(380);
+        sidePanel.mountAi(aiPanel);
         sidePanel.setVisible(false);
         sidePanel.setManaged(false);
 
@@ -639,6 +685,11 @@ public class MainApp extends javafx.application.Application {
         leftHolder.widthProperty().addListener((o, a, b) -> applyResponsive(mainSplit.getWidth()));
         centerSplit.widthProperty().addListener((o, a, b) -> applyResponsive(mainSplit.getWidth()));
         javafx.application.Platform.runLater(() -> applyResponsive(mainSplit.getWidth()));
+        // 布局完全落定后再来一次：分隔条第一次算的时候子项宽度还是 0
+        javafx.animation.PauseTransition settle =
+                new javafx.animation.PauseTransition(javafx.util.Duration.millis(400));
+        settle.setOnFinished(e -> applyResponsive(mainSplit.getWidth()));
+        settle.play();
         return mainSplit;
     }
 
@@ -667,17 +718,46 @@ public class MainApp extends javafx.application.Application {
                 callStrip.setCollapsed(centerW < 700);
             }
             // 主区/竖条的分隔条：把竖条钉在 180（窄屏 150）
-            double stripW = callStrip.isCollapsed() ? 28 : (totalWidth < 1600 ? 150 : 180);
+            double stripW = totalWidth < 1600 ? 150 : 180;
             if (centerSplit.getWidth() > stripW + 200 && !stripManual) {
-                centerSplit.setDividerPositions(1 - stripW / centerSplit.getWidth());
+                // 直接把竖条的宽度钉死：只靠 divider 比例会被"上一次的宽度"带偏
+                if (!callStrip.isCollapsed()) {
+                    callStrip.setPrefWidth(stripW);
+                    callStrip.setMinWidth(stripW);
+                    callStrip.setMaxWidth(stripW);
+                }
+                centerSplit.setDividerPositions(1.0);
             }
         }
-        if (centerW < 560 && !leftCollapsed) {
+        // B2 §三-5：窗口 < 1360 时自动折叠左栏（"靠折叠拿空间"的落地），>=1360 且是自动折的则恢复
+        if (totalWidth < 1360 && !leftCollapsed) {
             leftCollapsedByAuto = true;
             setLeftCollapsed(true);
-        } else if (centerW >= 560 && leftCollapsed && leftCollapsedByAuto) {
+        } else if (totalWidth >= 1360 && leftCollapsed && leftCollapsedByAuto) {
             setLeftCollapsed(false);
+        } else if (centerW < 560 && !leftCollapsed) {
+            leftCollapsedByAuto = true;
+            setLeftCollapsed(true);
         }
+        updateSpaceStatus();
+    }
+
+    /** 状态栏右侧的空间状态（TASK-0016 §三-5）：中央 797 · 左栏折叠 · 底部紧凑。 */
+    private void updateSpaceStatus() {
+        if (spaceLabel == null) {
+            return;
+        }
+        double total = mainSplit == null ? 0 : mainSplit.getWidth();
+        double left = leftCollapsed ? 44 : Math.max(0, leftHolder.getWidth());
+        double center = Math.max(0, total - left - 8);
+        String bottom = switch (bottomState) {
+            case EXPANDED -> "展开";
+            case COMPACT -> "紧凑";
+            default -> "折叠";
+        };
+        spaceLabel.setText(String.format("中央 %.0f · 左栏%s · 底部%s%s",
+                center, leftCollapsed ? "折叠" : "展开", bottom,
+                "DOCKED".equals(sidePanelMode) ? " · 面板停靠" : ""));
     }
 
     /** 折叠/展开左栏（44px 图标条 ↔ 原宽度）。 */
@@ -689,14 +769,34 @@ public class MainApp extends javafx.application.Application {
         leftHolder.getChildren().clear();
         if (on) {
             leftHolder.getChildren().add(leftRail);
+            leftHolder.setPrefWidth(44);
+            leftHolder.setMinWidth(44);
+            leftHolder.setMaxWidth(44);
         } else {
             leftHolder.getChildren().add(codeColumn);
+            leftHolder.setPrefWidth(720);
+            leftHolder.setMinWidth(560);
+            leftHolder.setMaxWidth(900);
             leftCollapsedByAuto = false;
         }
+        // 分隔条必须跟着走：只换子节点不调 divider 的话，"折叠"后仍占 720 宽
+        applyLeftDivider(on ? 44 : 720);
         if (leftToggle != null) {
             leftToggle.setText(on ? "▶" : "◀");
         }
         setStatus(on ? "代码区已折叠（44px）；点 ▶ 展开" : "代码区已展开");
+    }
+
+    /** 让分隔条真正落到左栏目标宽度（布局未就绪时延后一帧再试）。 */
+    private void applyLeftDivider(double want) {
+        if (mainSplit == null) {
+            return;
+        }
+        if (mainSplit.getWidth() <= 0) {
+            javafx.application.Platform.runLater(() -> applyLeftDivider(want));
+            return;
+        }
+        mainSplit.setDividerPositions(want / mainSplit.getWidth());
     }
 
     /** 面板三态：隐藏 / 覆盖（不占宽度）/ 停靠（占一列）。B1 只做骨架。 */
@@ -883,13 +983,15 @@ public class MainApp extends javafx.application.Application {
         bottomToggle.setOnAction(e -> cycleBottomState());
         Region statusGrow = new Region();
         HBox.setHgrow(statusGrow, Priority.ALWAYS);
-        HBox statusRow = new HBox(6, status, statusGrow, bottomToggle);
+        spaceLabel = new Label("");
+        spaceLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #5B6B80; -fx-padding: 0 10 0 0;");
+        HBox statusRow = new HBox(6, status, statusGrow, spaceLabel, bottomToggle);
         this.statusRow = statusRow;
         statusRow.setAlignment(Pos.CENTER_LEFT);
         statusRow.setPadding(new Insets(0, 6, 0, 0));
 
-        VBox box = new VBox(noteBar, oneLineOutput, bottomTabs, inputBar, controls, statusRow);
-        VBox.setVgrow(bottomTabs, Priority.ALWAYS);
+        VBox box = new VBox(noteBar, oneLineOutput, outputHolder, inputBar, controls, statusRow);
+        VBox.setVgrow(outputHolder, Priority.ALWAYS);
         this.bottomBox = box;
         applyBottomState(BottomState.EXPANDED);
         return box;
@@ -914,9 +1016,9 @@ public class MainApp extends javafx.application.Application {
             this.noteBar.setVisible(expanded);
             this.noteBar.setManaged(expanded);
         }
-        if (bottomTabs != null) {
-            bottomTabs.setVisible(expanded);
-            bottomTabs.setManaged(expanded);
+        if (outputHolder != null) {
+            outputHolder.setVisible(expanded);
+            outputHolder.setManaged(expanded);
         }
         if (oneLineOutput != null) {
             oneLineOutput.setVisible(compact);
@@ -1137,6 +1239,15 @@ public class MainApp extends javafx.application.Application {
         task.setOnSucceeded(e -> {
             var v = task.getValue();
             verdictLabel.setText(v.badge());
+            if (sidePanel != null) {
+                java.util.List<String> probs = new java.util.ArrayList<>();
+                for (var i : v.issues()) {
+                    probs.add("第 " + i.line() + " 行：" + i.reason());
+                }
+                sidePanel.detail().setVerdict(v.badge(), probs);
+                sidePanel.log().addDiagnostic("三档判定 " + v.badge()
+                        + "（问题 " + v.issues().size() + " 条）");
+            }
             verdictLabel.setTooltip(new javafx.scene.control.Tooltip(
                     com.dsviz.core.driver.InputVerdict.describe(v)));
             verdictLabel.setStyle("-fx-font-size: 11.5px; -fx-padding: 0 0 0 12; -fx-text-fill: "
@@ -1332,9 +1443,8 @@ public class MainApp extends javafx.application.Application {
             aiPanel.setError("第 1 行第 31 列：数组长度必须是整型常量表达式\n"
                     + "提示：本工具不支持变长数组（VLA）；教材里的数组长度都是常量。", 1, 31);
         }
-        if (bottomTabs != null && aiTab != null) {
-            bottomTabs.getSelectionModel().select(aiTab);
-        }
+        setSidePanelMode("OVERLAY");
+        sidePanel.selectAi();
         if (aiPanel != null) {
             aiPanel.askForTest(question);
         }
@@ -1348,20 +1458,18 @@ public class MainApp extends javafx.application.Application {
                 return;
             }
         }
-        if (bottomTabs != null && aiTab != null) {
-            bottomTabs.getSelectionModel().select(aiTab);
-        }
+        setSidePanelMode("OVERLAY");
+        sidePanel.selectAi();
         if (aiPanel != null) {
             aiPanel.setCode(editor.getText());
             aiPanel.refresh();
         }
     }
 
-    /** 切到底部「AI 助手」Tab。 */
+    /** 切到右侧面板的「AI 助手」Tab（TASK-0016：AI 已从底部迁入右侧）。 */
     private void selectAiTab() {
-        if (bottomTabs != null && aiTab != null) {
-            bottomTabs.getSelectionModel().select(aiTab);
-        }
+        setSidePanelMode("OVERLAY");
+        sidePanel.selectAi();
     }
 
     /**
@@ -1386,6 +1494,82 @@ public class MainApp extends javafx.application.Application {
         } catch (Exception e) {
             System.err.println("[icon] 图标加载失败（已降级，不影响使用）：" + e);
         }
+    }
+
+    /** 设置页（TASK-0016 §三-3）：五分类，没有"演示设置"。 */
+    private void openSettings() {
+        var picked = com.dsviz.ui.SettingsDialog.show(getWindow(), settings,
+                this::openAiSettings, this::resetLayout);
+        if (picked.isEmpty()) {
+            return;
+        }
+        settings = picked.get();
+        settingsStore.save(settings);
+        applySettings();
+        setStatus("设置已保存");
+    }
+
+    /** 设置里能立即生效的项（字号、恢复示例；其余下次启动生效）。 */
+    private void applySettings() {
+        if (editor != null && editor.codeArea() != null) {
+            editor.codeArea().setStyle("-fx-font-size: " + settings.fontSize() + "px;");
+        }
+        if (outputArea != null) {
+            outputArea.setStyle("-fx-font-family: 'Consolas', monospace; -fx-font-size: "
+                    + Math.max(10, settings.fontSize() - 1) + "px;");
+        }
+    }
+
+    /** 恢复默认布局（设置页与 [面板▾] 都有入口）。 */
+    private void resetLayout() {
+        var def = com.dsviz.ui.LayoutStore.Layout.defaults();
+        applyLayout(def);
+        layoutStore.save(def);
+        setStatus("已恢复默认布局");
+    }
+
+    /** 按布局快照摆放（窗口、左栏、竖条、底部三态、右面板）。 */
+    private void applyLayout(com.dsviz.ui.LayoutStore.Layout l) {
+        if (mainSplit == null) {
+            return;
+        }
+        if (!leftCollapsed) {
+            leftHolder.setPrefWidth(l.leftWidth());
+            mainSplit.setDividerPositions(l.leftWidth()
+                    / Math.max(1280, mainSplit.getWidth() > 0 ? mainSplit.getWidth() : 1710));
+        }
+        if (l.leftCollapsed() != leftCollapsed) {
+            setLeftCollapsed(l.leftCollapsed());
+        }
+        callStackManual = true;
+        callStrip.setCollapsed(l.stripCollapsed());
+        callStrip.setExpandedWidth(l.stripWidth());
+        applyBottomState(switch (l.bottomState()) {
+            case "COMPACT" -> BottomState.COMPACT;
+            case "COLLAPSED" -> BottomState.COLLAPSED;
+            default -> BottomState.EXPANDED;
+        });
+        setSidePanelMode(l.panelMode());
+        sidePanel.setPrefWidth(l.panelWidth());
+    }
+
+    /** 当前布局快照（关窗时写盘）。 */
+    private com.dsviz.ui.LayoutStore.Layout snapshotLayout() {
+        var w = getWindow();
+        return new com.dsviz.ui.LayoutStore.Layout(
+                leftCollapsed ? 720 : Math.max(560, leftHolder.getWidth()),
+                leftCollapsed,
+                callStrip == null ? 180 : Math.max(150, callStrip.getWidth()),
+                callStrip != null && callStrip.isCollapsed(),
+                switch (bottomState) {
+                    case COMPACT -> "COMPACT";
+                    case COLLAPSED -> "COLLAPSED";
+                    default -> "EXPANDED";
+                },
+                sidePanelMode,
+                sidePanel == null ? 380 : sidePanel.requestedWidth(),
+                w == null ? 1710 : w.getWidth(),
+                w == null ? 1040 : w.getHeight());
     }
 
     /** 打开 AI 设置对话框（确定后写盘只存地址与模型名，key 仅在内存）。 */
@@ -1571,6 +1755,15 @@ public class MainApp extends javafx.application.Application {
         }
         outputArea.setText(player.output());
         outputArea.positionCaret(outputArea.getText().length());
+        if (sidePanel != null) {
+            sidePanel.detail().render(e);
+            sidePanel.log().setOutput(player.output());
+        }
+        if (oneLineOutput != null) {
+            String all = player.output();
+            int nl = all.lastIndexOf('\n', Math.max(0, all.length() - 2));
+            oneLineOutput.setText(nl < 0 ? all : all.substring(nl + 1));
+        }
         if (perfLog != null && perfLog.isSelected()) {
             setStatus("渲染 " + String.format("%.2f", dt / 1e6) + " ms/帧");
         }
