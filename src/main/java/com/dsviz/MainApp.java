@@ -32,6 +32,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TitledPane;
 import javafx.scene.control.ToolBar;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -128,6 +129,36 @@ public class MainApp extends javafx.application.Application {
     private Button playBtn;
     private BorderPane root;
 
+    // ---- TASK-0015 三列骨架 ----
+    private SplitPane mainSplit;
+    private SplitPane centerSplit;
+    private SplitPane vertSplit;
+    private StackPane centerStack;
+    private StackPane leftHolder;
+    private BorderPane codeColumn;
+    private VBox leftRail;
+    private com.dsviz.ui.SidePanel sidePanel;
+    private com.dsviz.ui.CallStackStrip callStrip;
+    private Button leftToggle;
+    private Button settingsBtn;
+    private Button runBtn;
+    private String sidePanelMode = "HIDDEN";
+    private boolean leftCollapsed;
+    private boolean leftCollapsedByAuto;
+    private boolean callStackManual;
+    private boolean stripManual;
+
+    // ---- TASK-0015 底部三态 ----
+    private enum BottomState { EXPANDED, COMPACT, COLLAPSED }
+
+    private BottomState bottomState = BottomState.EXPANDED;
+    private VBox bottomBox;
+    private HBox noteBar;
+    private HBox controls;
+    private Label oneLineOutput;
+    private Button bottomToggle;
+    private HBox statusRow;
+
     private final List<Long> renderNanos = new ArrayList<>();
 
     @Override
@@ -150,8 +181,10 @@ public class MainApp extends javafx.application.Application {
         stage.setTitle(APP_TITLE);
         loadAppIcon(stage);
         stage.setScene(scene);
-        stage.setMinWidth(1024);
-        stage.setMinHeight(680);
+        installShortcuts(scene);
+        // 最小窗口 1280×800 是硬线（UI-DESIGN §2.3）：低于此宁可拒绝缩小
+        stage.setMinWidth(1280);
+        stage.setMinHeight(800);
 
         loadSample(SAMPLES.get(0));
         sampleBox.setValue(SAMPLES.get(0));
@@ -215,7 +248,25 @@ public class MainApp extends javafx.application.Application {
                 }
             }
         }
-        stage.setMaximized(true);
+        // --size=1710x1040：截图取证用（默认最大化铺满屏幕）
+        String sizeArg = null;
+        for (String a : getParameters().getRaw()) {
+            if (a.startsWith("--size=")) {
+                sizeArg = a.substring("--size=".length());
+            }
+        }
+        if (sizeArg != null && sizeArg.contains("x")) {
+            String[] wh = sizeArg.split("x");
+            try {
+                stage.setMaximized(false);
+                stage.setWidth(Math.max(1280, Integer.parseInt(wh[0].trim())));
+                stage.setHeight(Math.max(800, Integer.parseInt(wh[1].trim())));
+            } catch (NumberFormatException ignore) {
+                stage.setMaximized(true);
+            }
+        } else {
+            stage.setMaximized(true);
+        }
         stage.show();
         Platform.runLater(() -> {
             run();
@@ -243,6 +294,16 @@ public class MainApp extends javafx.application.Application {
                     Platform.runLater(this::triggerAiAdaptAutoApply);
                 }
             }
+            // --ui=left-collapsed,call-collapsed,panel-overlay,bottom-compact,...（截图取证用）
+            for (String a : getParameters().getRaw()) {
+                if (a.startsWith("--ui=")) {
+                    applyUiState(a.substring("--ui=".length()));
+                }
+            }
+            if (getParameters().getRaw().contains("--layout-probe")) {
+                javafx.application.Platform.runLater(() -> javafx.application.Platform.runLater(
+                        this::printLayoutProbe));
+            }
             if (getParameters().getRaw().contains("--freeze-probe")) {
                 Platform.runLater(this::runFreezeProbe);
             }
@@ -257,6 +318,123 @@ public class MainApp extends javafx.application.Application {
         });
     }
 
+    /**
+     * 键盘快捷键（TASK-0015 §五-9）：F5 运行、空格 播放/暂停、←/→ 单帧步进。
+     *
+     * <p>只在"焦点不在文本输入控件里"时响应，否则会抢走编辑器里的空格与方向键。
+     */
+    private void installShortcuts(Scene scene) {
+        scene.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, ev -> {
+            javafx.scene.Node focus = scene.getFocusOwner();
+            boolean typing = focus instanceof javafx.scene.control.TextInputControl;
+            switch (ev.getCode()) {
+                case F5 -> {
+                    run();
+                    ev.consume();
+                }
+                case SPACE -> {
+                    if (!typing) {
+                        togglePlay();
+                        ev.consume();
+                    }
+                }
+                case LEFT, RIGHT -> {
+                    if (!typing) {
+                        if (ev.getCode() == javafx.scene.input.KeyCode.LEFT) {
+                            player.prev();
+                        } else {
+                            player.next();
+                        }
+                        renderCurrent();
+                        ev.consume();
+                    }
+                }
+                default -> {
+                }
+            }
+        });
+    }
+
+    /** {@code --ui=...}：把界面摆到指定状态（截图取证用，逗号分隔）。 */
+    private void applyUiState(String spec) {
+        for (String raw : spec.split(",")) {
+            String st = raw.trim();
+            switch (st) {
+                case "left-collapsed" -> javafx.application.Platform.runLater(
+                        () -> setLeftCollapsed(true));
+                case "call-collapsed" -> javafx.application.Platform.runLater(() -> {
+                    callStackManual = true;
+                    callStrip.setCollapsed(true);
+                });
+                case "call-open" -> javafx.application.Platform.runLater(() -> {
+                    callStackManual = true;
+                    callStrip.setCollapsed(false);
+                });
+                case "panel-overlay" -> javafx.application.Platform.runLater(
+                        () -> setSidePanelMode("OVERLAY"));
+                case "panel-docked" -> javafx.application.Platform.runLater(
+                        () -> setSidePanelMode("DOCKED"));
+                case "bottom-compact" -> javafx.application.Platform.runLater(
+                        () -> applyBottomState(BottomState.COMPACT));
+                case "bottom-collapsed" -> javafx.application.Platform.runLater(
+                        () -> applyBottomState(BottomState.COLLAPSED));
+                default -> {
+                }
+            }
+        }
+    }
+
+    /** {@code --layout-probe}：把三列骨架的实际像素打出来（验收取证用）。 */
+    private void printLayoutProbe() {
+        double total = mainSplit.getWidth();
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format("window=%.0fx%.0f (scene %.0fx%.0f)%n",
+                stageWidth(), stageHeight(),
+                root.getScene() == null ? 0 : root.getScene().getWidth(),
+                root.getScene() == null ? 0 : root.getScene().getHeight()));
+        sb.append(String.format("mainSplit width=%.0f dividers=%s%n",
+                total, java.util.Arrays.toString(mainSplit.getDividerPositions())));
+        sb.append(String.format("left(rail=%s) width=%.0f%n", leftCollapsed, leftHolder.getWidth()));
+        sb.append(String.format("centerStack x=%.0f width=%.0f%n",
+                centerStack.getLayoutX(), centerStack.getWidth()));
+        sb.append(String.format("centerSplit x=%.0f width=%.0f%n",
+                centerSplit.getLayoutX(), centerSplit.getWidth()));
+        sb.append(String.format("vertSplit x=%.0f width=%.0f%n",
+                vertSplit.getLayoutX(), vertSplit.getWidth()));
+        sb.append(String.format("callStrip x=%.0f width=%.0f%n",
+                callStrip.getLayoutX(), callStrip.getWidth()));
+        sb.append(String.format("centerSplit width=%.0f dividers=%s%n", centerSplit.getWidth(),
+                java.util.Arrays.toString(centerSplit.getDividerPositions())));
+        sb.append(String.format("vertSplit width=%.0f height=%.0f%n",
+                vertSplit.getWidth(), vertSplit.getHeight()));
+        sb.append(String.format("callStrip collapsed=%s width=%.0f depth=%d%n",
+                callStrip.isCollapsed(), callStrip.getWidth(), callStrip.depth()));
+        sb.append(String.format("sidePanel mode=%s visible=%s width=%.0f%n",
+                sidePanelMode, sidePanel.isVisible(), sidePanel.getWidth()));
+        sb.append(String.format("bottom state=%s height=%.0f%n", bottomState, bottomBox.getHeight()));
+        sb.append(String.format("toolbar height=%.0f%n", root.getTop() == null ? 0
+                : ((javafx.scene.layout.Region) root.getTop()).getHeight()));
+        System.out.println("[layout] " + sb.toString().replace("\n", " | "));
+        try {
+            java.nio.file.Files.writeString(java.nio.file.Path.of("target", "layout-probe.txt"),
+                    sb.toString());
+        } catch (Exception ignore) {
+            // 写不出来就算了
+        }
+        javafx.application.Platform.exit();
+        System.exit(0);
+    }
+
+    private double stageWidth() {
+        var w = root.getScene() == null ? null : root.getScene().getWindow();
+        return w == null ? 0 : w.getWidth();
+    }
+
+    private double stageHeight() {
+        var w = root.getScene() == null ? null : root.getScene().getWindow();
+        return w == null ? 0 : w.getHeight();
+    }
+
     /** {@code --frame=N}：等这一轮执行结束后直接跳到第 N 帧（截图取证用，可重复）。 */
     private void jumpToFrame(int target) {
         pendingFrame = target;
@@ -269,21 +447,28 @@ public class MainApp extends javafx.application.Application {
     }
 
     /** 窗口尺寸按屏幕可用区取，避免高 DPI 屏上超出屏幕把底部控制条裁掉。 */
+    /** 默认窗口 1710×1040（UI-DESIGN §2.1 的演示尺寸）；屏幕更小时退到可用区。 */
     private static double fitWidth() {
         var vb = javafx.stage.Screen.getPrimary().getVisualBounds();
-        return Math.max(1024, Math.min(1600, vb.getWidth() * 0.96));
+        return Math.min(1710, Math.max(1280, vb.getWidth() * 0.99));
     }
 
     private static double fitHeight() {
         var vb = javafx.stage.Screen.getPrimary().getVisualBounds();
-        return Math.max(680, Math.min(1000, vb.getHeight() * 0.96));
+        return Math.min(1040, Math.max(800, vb.getHeight() * 0.99));
     }
 
     // ============================ 工具栏 ============================
 
+    /**
+     * 顶部工具栏（TASK-0015 §三-1）：高 40，一级控件 ≤ 6 个。
+     *
+     * <p>低频项（注入预置头 / 严格模式 / 渲染耗时）全部收进 {@code ⚙诊断▾}，
+     * 不再平铺——这是 UI-DESIGN §3.1 的硬要求。
+     */
     private Region buildToolbar() {
         sampleBox = new ComboBox<>(javafx.collections.FXCollections.observableArrayList(SAMPLES));
-        sampleBox.setPrefWidth(210);
+        sampleBox.setPrefWidth(180);
         sampleBox.valueProperty().addListener((o, a, b) -> {
             if (b != null) {
                 loadSample(b);
@@ -291,43 +476,92 @@ public class MainApp extends javafx.application.Application {
             }
         });
 
-        Button run = new Button("▶ 运行");
-        run.setDefaultButton(true);
-        run.setOnAction(e -> run());
-        run.setStyle("-fx-base: #2257c7; -fx-text-fill: white; -fx-font-weight: bold;");
+        runBtn = new Button("▶ 运行");
+        runBtn.setDefaultButton(true);
+        runBtn.setOnAction(e -> run());
+        runBtn.setStyle("-fx-base: #2257c7; -fx-text-fill: white; -fx-font-weight: bold;");
 
-        Button parse = new Button("解析并列出函数");
-        parse.setOnAction(e -> parseOnly());
+        Button check = new Button("检查");
+        check.setOnAction(e -> {
+            parseOnly();
+            runVerdict();
+        });
+        check.setTooltip(new javafx.scene.control.Tooltip(
+                "解析并列出函数，同时重跑三档判定（① 可直接演示 / ② 需少量适配 / ③ 超出范围）"));
 
-        // 问 AI：未配置时灰显「未配置模型」，点击直接弹设置（TASK-0010 §四-4 未配置入口）
-        aiButton = new Button(aiConfig.configured() ? "问 AI" : "未配置模型");
-        aiButton.setDisable(false);
-        aiButton.setOnAction(e -> askAi());
-        aiButton.setTooltip(new javafx.scene.control.Tooltip(
-                "把当前报错交给 AI 解释（只解释、不改代码）"));
+        // 三档角标：贴在「检查」右侧（UI-DESIGN §3.1）
+        verdictLabel = new Label("");
+        verdictLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #1A4AA8; -fx-padding: 0 0 0 6;");
+        verdictLabel.setMinWidth(110);
 
         injectHeader = new CheckBox("注入教材预置头");
         injectHeader.setSelected(true);
         injectHeader.setOnAction(e -> syncPreambleView());
-
         strictBounds = new CheckBox("严格模式（越界读也中止）");
         perfLog = new CheckBox("渲染耗时日志");
 
-        ToolBar bar = new ToolBar(sampleBox, run, parse, aiButton,
-                new javafx.scene.control.Separator(Orientation.VERTICAL),
-                injectHeader, strictBounds, perfLog);
+        javafx.scene.control.MenuButton diag = new javafx.scene.control.MenuButton("⚙ 诊断");
+        diag.getStyleClass().add("flat-menu");
+        diag.getItems().addAll(customItem(injectHeader), customItem(strictBounds),
+                customItem(perfLog));
+        diag.setTooltip(new javafx.scene.control.Tooltip("低频选项：预置头 / 严格模式 / 耗时日志"));
+
+        javafx.scene.control.MenuButton panelMenu = new javafx.scene.control.MenuButton("面板");
+        panelMenu.getStyleClass().add("flat-menu");
+        javafx.scene.control.ToggleGroup panelGroup = new javafx.scene.control.ToggleGroup();
+        for (String[] opt : new String[][]{{"隐藏", "HIDDEN"}, {"覆盖", "OVERLAY"}, {"停靠", "DOCKED"}}) {
+            javafx.scene.control.RadioMenuItem mi = new javafx.scene.control.RadioMenuItem(opt[0]);
+            mi.setToggleGroup(panelGroup);
+            mi.setSelected("HIDDEN".equals(opt[1]));
+            mi.setUserData(opt[1]);
+            mi.setOnAction(e -> setSidePanelMode(opt[1]));
+            panelMenu.getItems().add(mi);
+        }
+
+        settingsBtn = new Button("⚙ 设置");
+        settingsBtn.setTooltip(new javafx.scene.control.Tooltip("设置页在 B2 提供（本批先占位）"));
+        settingsBtn.setOnAction(e -> setStatus("设置页在 B2 提供（B1 只做骨架）"));
+
+        leftToggle = new Button("◀");
+        leftToggle.setTooltip(new javafx.scene.control.Tooltip("折叠 / 展开代码区"));
+        leftToggle.setOnAction(e -> setLeftCollapsed(!leftCollapsed));
+
+        Region grow = new Region();
+        HBox.setHgrow(grow, Priority.ALWAYS);
+
+        HBox bar = new HBox(8, sampleBox, runBtn, check, verdictLabel, diag, grow,
+                leftToggle, panelMenu, settingsBtn);
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setPadding(new Insets(4, 10, 4, 10));
+        bar.setPrefHeight(40);
+        bar.setMinHeight(40);
+        bar.setMaxHeight(40);
         bar.getStyleClass().add("toolbar");
         return bar;
     }
 
-    // ============================ 中部 ============================
+    /** 把已有的 CheckBox 塞进下拉菜单（保持字段与既有调用点不变）。 */
+    private javafx.scene.control.CustomMenuItem customItem(CheckBox box) {
+        javafx.scene.control.CustomMenuItem item =
+                new javafx.scene.control.CustomMenuItem(box, false);
+        item.setHideOnClick(false);
+        return item;
+    }
 
+    /**
+     * 三列骨架（TASK-0015 §三-1 / UI-DESIGN §2）：
+     *
+     * <pre>
+     * [ 代码区 720，可折叠 44 ] | [ 逻辑结构 / 物理存储（上下） | 调用栈竖条 180 ]
+     *                                                  ↑ 右侧覆盖面板 380（不占宽度）
+     * </pre>
+     *
+     * <p>中央变大的唯一来源是"右面板覆盖式"：它不参与宽度竞争（UI-DESIGN §1.2）。
+     */
     private Region buildCenter() {
         editor = new EditorPane();
         verdictDebounce.setOnFinished(e -> runVerdict());
-        editor.codeArea().textProperty().addListener((o, a, b) -> {
-            verdictDebounce.playFromStart();
-        });
+        editor.codeArea().textProperty().addListener((o, a, b) -> verdictDebounce.playFromStart());
 
         TitledPane preamble = new TitledPane("教材预置头（自动注入，可关闭）", readonly(Driver.preamble(), 9));
         preamble.setExpanded(false);
@@ -346,46 +580,155 @@ public class MainApp extends javafx.application.Application {
         aiTab = new javafx.scene.control.Tab("AI 助手", aiPanel);
         bottomTabs.getTabs().addAll(outTab, aiTab);
         bottomTabs.setTabClosingPolicy(javafx.scene.control.TabPane.TabClosingPolicy.UNAVAILABLE);
-        bottomTabs.setPrefHeight(178);
-        bottomTabs.setMinHeight(120);
+        bottomTabs.setMinHeight(80);
 
-        TitledPane output = new TitledPane("程序输出", bottomTabs);
-        output.setExpanded(true);
-        output.setText("程序输出 / AI 助手");
-        output.setId("outputPane");
-
+        // ---------- 左列：代码区（可折叠为 44px 图标条） ----------
         VBox leftTop = new VBox(preamble, launcher);
-        BorderPane left = new BorderPane();
-        left.setCenter(editor.node());
-        left.setTop(leftTop);
-        left.setBottom(output);
+        codeColumn = new BorderPane();
+        codeColumn.setCenter(editor.node());
+        codeColumn.setTop(leftTop);
+        codeColumn.setPrefWidth(720);
+        codeColumn.setMinWidth(560);
+        codeColumn.setMaxWidth(900);
 
+        Label railText = new Label("代 码");
+        railText.setRotate(-90);
+        railText.setStyle("-fx-font-size: 12px; -fx-text-fill: #1A4AA8; -fx-font-weight: bold;");
+        Button railOpen = new Button("▶");
+        railOpen.setStyle("-fx-font-size: 11px; -fx-padding: 0 2 0 2;");
+        railOpen.setTooltip(new javafx.scene.control.Tooltip("展开代码区"));
+        railOpen.setOnAction(e -> setLeftCollapsed(false));
+        leftRail = new VBox(8, railOpen, new StackPane(railText));
+        leftRail.setAlignment(Pos.CENTER);
+        leftRail.setPadding(new Insets(6, 0, 6, 0));
+        leftRail.setPrefWidth(44);
+        leftRail.setMinWidth(44);
+        leftRail.setMaxWidth(44);
+        leftRail.setStyle("-fx-background-color: #F5F8FD; -fx-border-color: transparent #DDE5F0 transparent transparent;");
+        leftHolder = new StackPane(codeColumn);
+
+        // ---------- 中央：逻辑 / 存储（上下可拖）+ 调用栈竖条 ----------
         logicView = new LogicView();
         memView = new MemView();
-        callView = new CallStackView();
+        vertSplit = new SplitPane(logicView, memView);
+        vertSplit.setOrientation(Orientation.VERTICAL);
+        vertSplit.setDividerPositions(0.55);
 
-        SplitPane views = new SplitPane(logicView, memView);
-        views.setOrientation(Orientation.VERTICAL);
-        views.setDividerPositions(0.56);
+        callStrip = new com.dsviz.ui.CallStackStrip();
+        callView = callStrip.view();
 
-        BorderPane right = new BorderPane();
-        right.setCenter(views);
-        // 调用栈套滚动条：递归深度大了就滚，不再把帧压缩到看不见（TASK-0004 §三-6-2）
-        javafx.scene.control.ScrollPane callScroll = new javafx.scene.control.ScrollPane(callView);
-        callScroll.setFitToWidth(true);
-        callScroll.setHbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.NEVER);
-        callScroll.setVbarPolicy(javafx.scene.control.ScrollPane.ScrollBarPolicy.AS_NEEDED);
-        callScroll.setStyle("-fx-background-color: white;");
-        right.setRight(callScroll);
-        right.setMinWidth(220);
-        callScroll.setPrefWidth(184);
-        callScroll.setMinWidth(156);
-        callView.setPrefWidth(178);
-        callView.setMinWidth(150);
+        centerSplit = new SplitPane(vertSplit, callStrip);
+        centerSplit.setOrientation(Orientation.HORIZONTAL);
+        centerSplit.setDividerPositions(0.86);
+        SplitPane.setResizableWithParent(callStrip, Boolean.FALSE);
 
-        SplitPane split = new SplitPane(left, right);
-        split.setDividerPositions(0.40);
-        return split;
+        // ---------- 右侧辅助面板（B1 只做骨架，内容留空，B2 填） ----------
+        sidePanel = new com.dsviz.ui.SidePanel();
+        sidePanel.setPrefWidth(380);
+        sidePanel.setMinWidth(380);
+        sidePanel.setMaxWidth(380);
+        sidePanel.setVisible(false);
+        sidePanel.setManaged(false);
+
+        centerStack = new StackPane(centerSplit);
+
+        mainSplit = new SplitPane(leftHolder, centerStack);
+        mainSplit.setDividerPositions(720.0 / 1710.0);
+
+        mainSplit.widthProperty().addListener((o, a, b) -> applyResponsive(b.doubleValue()));
+        leftHolder.widthProperty().addListener((o, a, b) -> applyResponsive(mainSplit.getWidth()));
+        centerSplit.widthProperty().addListener((o, a, b) -> applyResponsive(mainSplit.getWidth()));
+        javafx.application.Platform.runLater(() -> applyResponsive(mainSplit.getWidth()));
+        return mainSplit;
+    }
+
+    /**
+     * 响应式降级（UI-DESIGN §4，顺序不可换）：
+     * <pre>
+     * 中央 &lt; 700 → 调用栈条自动折叠（保留深度徽标）
+     * 中央 &lt; 560 → 左栏自动折叠为图标条
+     * </pre>
+     * 只做"自动折叠"；用户手动展开后不再自动折叠（{@code callStackManual}）。
+     */
+    private void applyResponsive(double totalWidth) {
+        // 只在窗口真正有尺寸后判断：布局过程中会传来很小的宽度，那会把左栏/调用栈误折叠
+        if (totalWidth < 1200) {
+            return;
+        }
+        // 用"实测宽度"而不是分隔条比例：SplitPane 会按子项 prefWidth 自行调整比例
+        double leftW = leftCollapsed ? 44 : Math.max(0, leftHolder.getWidth());
+        if (leftW <= 0) {
+            leftW = 720;
+        }
+        double centerW = totalWidth - leftW - 8;
+        if (callStrip != null) {
+            callStrip.setExpandedWidth(totalWidth < 1600 ? 150 : 180);
+            if (!callStackManual) {
+                callStrip.setCollapsed(centerW < 700);
+            }
+            // 主区/竖条的分隔条：把竖条钉在 180（窄屏 150）
+            double stripW = callStrip.isCollapsed() ? 28 : (totalWidth < 1600 ? 150 : 180);
+            if (centerSplit.getWidth() > stripW + 200 && !stripManual) {
+                centerSplit.setDividerPositions(1 - stripW / centerSplit.getWidth());
+            }
+        }
+        if (centerW < 560 && !leftCollapsed) {
+            leftCollapsedByAuto = true;
+            setLeftCollapsed(true);
+        } else if (centerW >= 560 && leftCollapsed && leftCollapsedByAuto) {
+            setLeftCollapsed(false);
+        }
+    }
+
+    /** 折叠/展开左栏（44px 图标条 ↔ 原宽度）。 */
+    private void setLeftCollapsed(boolean on) {
+        if (leftCollapsed == on || codeColumn == null) {
+            return;
+        }
+        leftCollapsed = on;
+        leftHolder.getChildren().clear();
+        if (on) {
+            leftHolder.getChildren().add(leftRail);
+        } else {
+            leftHolder.getChildren().add(codeColumn);
+            leftCollapsedByAuto = false;
+        }
+        if (leftToggle != null) {
+            leftToggle.setText(on ? "▶" : "◀");
+        }
+        setStatus(on ? "代码区已折叠（44px）；点 ▶ 展开" : "代码区已展开");
+    }
+
+    /** 面板三态：隐藏 / 覆盖（不占宽度）/ 停靠（占一列）。B1 只做骨架。 */
+    private void setSidePanelMode(String mode) {
+        sidePanelMode = mode;
+        if ("DOCKED".equals(mode)) {
+            centerStack.getChildren().remove(sidePanel);
+            sidePanel.setVisible(true);
+            sidePanel.setManaged(true);
+            if (!mainSplit.getItems().contains(sidePanel)) {
+                mainSplit.getItems().add(sidePanel);
+            }
+        } else if ("OVERLAY".equals(mode)) {
+            mainSplit.getItems().remove(sidePanel);
+            if (!centerStack.getChildren().contains(sidePanel)) {
+                centerStack.getChildren().add(sidePanel);
+            }
+            StackPane.setAlignment(sidePanel, Pos.CENTER_RIGHT);
+            sidePanel.setVisible(true);
+            sidePanel.setManaged(true);
+            sidePanel.toFront();
+        } else {
+            mainSplit.getItems().remove(sidePanel);
+            centerStack.getChildren().remove(sidePanel);
+            sidePanel.setVisible(false);
+            sidePanel.setManaged(false);
+        }
+        setStatus("右侧面板：" + switch (mode) {
+            case "DOCKED" -> "停靠（占一列）";
+            case "OVERLAY" -> "覆盖（不改变中央宽度）";
+            default -> "隐藏";
+        });
     }
 
     private TextArea readonly(String text, int rows) {
@@ -431,20 +774,24 @@ public class MainApp extends javafx.application.Application {
 
     // ============================ 底部 ============================
 
+    /**
+     * 底部三态（TASK-0015 §三-3 / UI-DESIGN §3.5）：展开 220 / 紧凑 108 / 折叠 44。
+     *
+     * <p><b>硬约束</b>：{@code scanf} 等待输入时输入条必须可见 —— 折叠态下若进入"等待输入"，
+     * 自动展开到紧凑态并让输入框取得焦点（TASK-0006 验收过，不允许因折叠而破坏）。
+     */
     private Region buildBottom() {
         noteIndex = new Label("#0");
         noteIndex.getStyleClass().add("note-index");
         noteText = new Label("—");
         noteText.setWrapText(true);
         noteText.setStyle("-fx-font-size: 12.5px;");
-        verdictLabel = new Label("");
-        verdictLabel.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #1A4AA8;"
-                + " -fx-padding: 0 0 0 12;");
-        verdictLabel.setMinWidth(120);
-        HBox noteBar = new HBox(8, noteIndex, noteText, verdictLabel);
+        HBox.setHgrow(noteText, Priority.ALWAYS);
+
+        HBox noteBar = new HBox(8, noteIndex, noteText);
         noteBar.setAlignment(Pos.CENTER_LEFT);
         noteBar.getStyleClass().add("note-bar");
-        HBox.setHgrow(noteText, Priority.ALWAYS);
+        this.noteBar = noteBar;
 
         // 交互输入条（默认不占位）：引擎等 scanf 时出现
         inputPrompt = new Label("等待输入");
@@ -471,7 +818,7 @@ public class MainApp extends javafx.application.Application {
             liveInput.feed(v);
         };
         inputSend.setOnAction(e -> submit.run());
-        inputField.setOnAction(e -> submit.run());     // 直接回车也能提交
+        inputField.setOnAction(e -> submit.run());
         inputAbort.setOnAction(e -> {
             if (liveInput != null) {
                 liveInput.abort();
@@ -491,14 +838,7 @@ public class MainApp extends javafx.application.Application {
             renderCurrent();
         });
         playBtn = new Button("▶ 播放");
-        playBtn.setOnAction(e -> {
-            if (ticker.getStatus() == Animation.Status.RUNNING) {
-                stopPlay();
-            } else {
-                ticker.play();
-                playBtn.setText("⏸ 暂停");
-            }
-        });
+        playBtn.setOnAction(e -> togglePlay());
         Button next = new Button("下一步 ▶");
         next.setOnAction(e -> {
             player.next();
@@ -521,13 +861,114 @@ public class MainApp extends javafx.application.Application {
 
         HBox controls = new HBox(8, first, prev, playBtn, next, last, seek, counter);
         controls.setAlignment(Pos.CENTER_LEFT);
-        controls.setPadding(new Insets(6, 12, 6, 12));
+        controls.setPadding(new Insets(4, 12, 2, 12));
         HBox.setHgrow(seek, Priority.ALWAYS);
+        this.controls = controls;
 
         status = new Label("就绪");
         status.getStyleClass().add("status-bar");
 
-        return new VBox(noteBar, inputBar, controls, status);
+        // 紧凑态的一行输出摘要
+        oneLineOutput = new Label("");
+        oneLineOutput.setStyle("-fx-font-family: 'Consolas', monospace; -fx-font-size: 11.5px;"
+                + " -fx-text-fill: #33475F; -fx-padding: 0 12 0 12;");
+        oneLineOutput.setMaxWidth(Double.MAX_VALUE);
+        oneLineOutput.setVisible(false);
+        oneLineOutput.setManaged(false);
+
+        // 三态切换按钮（放在状态栏右侧）
+        bottomToggle = new Button("▾");
+        bottomToggle.setStyle("-fx-font-size: 11px; -fx-padding: 0 6 0 6;");
+        bottomToggle.setTooltip(new javafx.scene.control.Tooltip("展开 / 紧凑 / 折叠"));
+        bottomToggle.setOnAction(e -> cycleBottomState());
+        Region statusGrow = new Region();
+        HBox.setHgrow(statusGrow, Priority.ALWAYS);
+        HBox statusRow = new HBox(6, status, statusGrow, bottomToggle);
+        this.statusRow = statusRow;
+        statusRow.setAlignment(Pos.CENTER_LEFT);
+        statusRow.setPadding(new Insets(0, 6, 0, 0));
+
+        VBox box = new VBox(noteBar, oneLineOutput, bottomTabs, inputBar, controls, statusRow);
+        VBox.setVgrow(bottomTabs, Priority.ALWAYS);
+        this.bottomBox = box;
+        applyBottomState(BottomState.EXPANDED);
+        return box;
+    }
+
+    /** 三态：展开 220 / 紧凑 108 / 折叠 44。 */
+    private void applyBottomState(BottomState st) {
+        if (bottomBox == null) {
+            return;
+        }
+        bottomState = st;
+        boolean expanded = st == BottomState.EXPANDED;
+        boolean compact = st == BottomState.COMPACT;
+        boolean collapsed = st == BottomState.COLLAPSED;
+
+        double h = collapsed ? 44 : (compact ? 108 : 220);
+        bottomBox.setPrefHeight(h);
+        bottomBox.setMinHeight(h);
+        bottomBox.setMaxHeight(h);
+
+        if (this.noteBar != null) {
+            this.noteBar.setVisible(expanded);
+            this.noteBar.setManaged(expanded);
+        }
+        if (bottomTabs != null) {
+            bottomTabs.setVisible(expanded);
+            bottomTabs.setManaged(expanded);
+        }
+        if (oneLineOutput != null) {
+            oneLineOutput.setVisible(compact);
+            oneLineOutput.setManaged(compact);
+        }
+        // 折叠态只留：进度条 + 帧号 + 播放/暂停（其他按钮隐藏）
+        for (javafx.scene.Node n : controls.getChildren()) {
+            boolean keep = !collapsed || n == playBtn || n == counter || n == seek;
+            n.setVisible(keep);
+            n.setManaged(keep);
+        }
+        if (bottomToggle != null) {
+            bottomToggle.setText(collapsed ? "▴" : (compact ? "▾" : "▾"));
+        }
+        // 折叠态压紧行高，保证 44px 里同时容下播放条与状态栏
+        controls.setPadding(collapsed ? new Insets(1, 12, 0, 12) : new Insets(4, 12, 2, 12));
+        if (statusRow != null) {
+            statusRow.setPadding(collapsed ? new Insets(0, 6, 0, 0) : new Insets(0, 6, 0, 0));
+        }
+        if (status != null) {
+            status.setStyle(collapsed ? "-fx-font-size: 10.5px;" : "");
+            status.getStyleClass().removeAll("status-bar");
+            status.getStyleClass().add("status-bar");
+        }
+        // 折叠不吞输入条：等待输入时必须可见（见 showInputBar 的自动展开）
+        if (inputBar != null && inputBar.isVisible() && collapsed) {
+            applyBottomState(BottomState.COMPACT);
+        }
+    }
+
+    private void cycleBottomState() {
+        applyBottomState(switch (bottomState) {
+            case EXPANDED -> BottomState.COMPACT;
+            case COMPACT -> BottomState.COLLAPSED;
+            case COLLAPSED -> BottomState.EXPANDED;
+        });
+    }
+
+    /** 等待输入时至少要露出一行 + 输入条：折叠态 → 自动升到紧凑态。 */
+    private void ensureBottomShowsInput() {
+        if (bottomState == BottomState.COLLAPSED) {
+            applyBottomState(BottomState.COMPACT);
+        }
+    }
+
+    private void togglePlay() {
+        if (ticker.getStatus() == Animation.Status.RUNNING) {
+            stopPlay();
+        } else {
+            ticker.play();
+            playBtn.setText("⏸ 暂停");
+        }
     }
 
     // ============================ 示例与运行 ============================
@@ -969,6 +1410,8 @@ public class MainApp extends javafx.application.Application {
 
     /** 显示输入条（在 FX 线程调用）。 */
     private void showInputBar(String prompt) {
+        // 硬约束（TASK-0015 §三-3）：折叠态遇 scanf 等待 → 自动展开到紧凑态 + 输入框取焦点
+        ensureBottomShowsInput();
         inputPrompt.setText(prompt);
         inputBar.setVisible(true);
         inputBar.setManaged(true);
@@ -1065,7 +1508,7 @@ public class MainApp extends javafx.application.Application {
             showError(r.error());
             logicView.render(null);
             memView.render(null);
-            callView.render(null);
+            callStrip.render(null);
         } else {
             editor.clearErrorLine();
             String extra = r.truncated() ? "  ⚠ " + r.truncationNote() : "";
@@ -1106,7 +1549,7 @@ public class MainApp extends javafx.application.Application {
         long t0 = System.nanoTime();
         logicView.render(e);
         memView.render(e);
-        callView.render(e);
+        callStrip.render(e);
         long dt = System.nanoTime() - t0;
         if (perfLog != null && perfLog.isSelected()) {
             renderNanos.add(dt);
@@ -1172,7 +1615,7 @@ public class MainApp extends javafx.application.Application {
             long t0 = System.nanoTime();
             logicView.render(e);
             memView.render(e);
-            callView.render(e);
+            callStrip.render(e);
             long dt = System.nanoTime() - t0;
             all.add(dt);
             total += dt;

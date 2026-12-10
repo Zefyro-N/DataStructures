@@ -554,3 +554,35 @@ UI ↔ core 之间只传 `AiRequest` / `AiResult` / `AiConfig` 三个普通对�
 | 图标（打包） | `assets/StructViewLogo.ico`（7 个尺寸 16–256），jpackage `--icon` |
 | 图标（运行时） | `src/main/resources/app-icon.png`（`stage.getIcons()`，**加载失败自动降级**） |
 | **刻意不改** | Java 包名 `com.dsviz`、`pom.xml` 的 `artifactId`（`dsviz`）、`target/dist/DSViz.jar`、`%APPDATA%\DSViz\ai.json`（已有用户的配置路径） |
+
+---
+
+## 23. UI B1：三列骨架（TASK-0015）
+
+### 23.1 结构
+
+`MainApp` 的装配改为：
+
+```
+mainSplit(SplitPane 水平)
+ ├─ leftHolder(StackPane)  → codeColumn(720) 或 leftRail(44)
+ └─ centerStack(StackPane)
+     └─ centerSplit(SplitPane 水平)
+         ├─ vertSplit(SplitPane 垂直) → logicView / memView
+         └─ CallStackStrip(180/150，可折叠 34)
+     └─ SidePanel(380, 覆盖式 overlay，B2 填内容)
+```
+
+- **中央变大的唯一来源**：右面板覆盖式，不参与宽度竞争（UI-DESIGN §1.2）。
+- `CallStackStrip` 只负责"放哪、多宽、折不折"；帧的绘制仍在 `CallStackView`（渲染逻辑一行未改）。
+
+### 23.2 三条容易踩的坑（实测记录）
+
+1. **响应式不能按分隔条比例算**：SplitPane 会按子项 prefWidth 自行调整比例，必须用 `leftHolder.getWidth()` 实测值；否则 1280 宽下会算出"中央 721"而实际只有 550。
+2. **布局早期会传出很小的宽度**：直接按阈值折叠会让左栏/调用栈在启动瞬间被误折，必须 `width < 1200` 直接返回。
+3. **StackPane 里的覆盖面板会填满**：必须 `setMaxWidth(380)`，否则"覆盖式 380px"会变成把整个中央盖住。
+
+### 23.3 诊断开关（截图取证用）
+
+`--size=WxH`、`--ui=left-collapsed|call-collapsed|panel-overlay|panel-docked|bottom-compact|bottom-collapsed`、
+`--layout-probe`（把三列实际像素打到 stdout 与 `target/layout-probe.txt`）。

@@ -110,3 +110,13 @@
     -rtfx-background-color: #E4F6EA;
     -fx-fill: #14622F;
 }
+
+/* ===== TASK-0015：三列骨架的轻量控件 ===== */
+.flat-menu {
+    -fx-background-color: transparent;
+    -fx-padding: 4 8 4 8;
+}
+
+.flat-menu:hover {
+    -fx-background-color: #EAF1FE;
+}
