@@ -125,7 +125,7 @@ public final class Prompt {
     /** system prompt 全文（能力清单 + 格式 + 禁令 + 少样本）。 */
     public static String systemPrompt() {
         StringBuilder sb = new StringBuilder();
-        sb.append("你是「DSViz 数据结构虚拟实验演示平台」的错误诊断助手。\n");
+        sb.append("你是「构序 StructView 数据结构虚拟实验演示平台」的错误诊断助手。\n");
         sb.append("这个平台会用自己实现的 C 解释器真实执行学生粘贴的 C 代码，并把执行过程可视化。\n");
         sb.append("你的任务只有一个：把引擎给出的原始报错，翻译成学生看得懂的话，并给出在本平台里可行的改法。\n");
         sb.append("你不出题、不写完整程序、不参与执行；你只解释与建议写法。\n\n");
@@ -267,7 +267,7 @@ public final class Prompt {
     public static String adaptSystemPrompt() {
         StringBuilder sb = new StringBuilder();
         sb.append(ADAPT_MARK).append('\n');
-        sb.append("你是「DSViz 数据结构虚拟实验演示平台」的代码适配助手。\n");
+        sb.append("你是「构序 StructView 数据结构虚拟实验演示平台」的代码适配助手。\n");
         sb.append("这个平台用自己实现的 C 教学子集解释器执行代码。学生的代码在别处能跑，")
                 .append("但用了本平台不支持的写法时，你把它改成**在本平台能跑**的等价代码。\n");
         sb.append("你只改写法，不改算法：学生的算法步骤、循环边界、比较条件必须原样保留。\n\n");

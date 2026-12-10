@@ -16,13 +16,18 @@ $JdkBin     = 'D:\Environment\java\current\bin'
 $JPackage   = Join-Path $JdkBin 'jpackage.exe'
 $Jar        = Join-Path $Root 'target\dist\DSViz.jar'
 $OutDir     = Join-Path $Root 'dist'
-$AppName    = 'DSViz'
+$AppName    = 'StructView'
 $Manifest   = Join-Path $Root 'src\main\resources\app.manifest'
+$Icon       = Join-Path $Root 'assets\StructViewLogo.ico'
 
 Write-Host '=== Step 1: 环境校验 ===' -ForegroundColor Cyan
 if (-not (Test-Path $JPackage))     { throw "jpackage 缺失：$JPackage" }
 if (-not (Test-Path $Jar))          { throw "fat jar 缺失：$Jar（先跑 mvn -B clean package）" }
 if (-not (Test-Path $Manifest))     { throw "manifest 缺失：$Manifest" }
+# 图标：存在才用（TASK-0014 §五-5：不许硬编码不存在的路径）
+$UseIcon = Test-Path $Icon
+if ($UseIcon) { Write-Host "icon = $Icon ($([math]::Round((Get-Item $Icon).Length/1KB,1)) KB)" }
+else { Write-Host 'icon = 缺失，按无图标打包（不影响启动）' -ForegroundColor Yellow }
 Write-Host "jpackage = $JPackage"
 & $JPackage --version
 
@@ -30,17 +35,21 @@ Write-Host '=== Step 2: 清理旧产物 ===' -ForegroundColor Cyan
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 
 Write-Host '=== Step 3: jpackage 生成 app-image ===' -ForegroundColor Cyan
-& $JPackage `
-    --type app-image `
-    --name $AppName `
-    --app-version 0.1.0 `
-    --input (Join-Path $Root 'target\dist') `
-    --main-jar 'DSViz.jar' `
-    --main-class 'com.dsviz.Launcher' `
-    --dest $OutDir `
-    --vendor 'Zefyro-N' `
-    --description 'DSViz — 数据结构虚拟实验演示平台'
+# 参数用数组拼，图标存在才追加（TASK-0014 §五-5：不许硬编码不存在的路径）
+$JPArgs = @(
+    '--type', 'app-image',
+    '--name', $AppName,
+    '--app-version', '0.1.0',
+    '--input', (Join-Path $Root 'target\dist'),
+    '--main-jar', 'DSViz.jar',
+    '--main-class', 'com.dsviz.Launcher',
+    '--dest', $OutDir,
+    '--vendor', 'Zefyro-N',
+    '--description', '构序 StructView — 数据结构虚拟实验演示平台'
+)
+if ($UseIcon) { $JPArgs += @('--icon', $Icon) }
 # 不传 --win-console：app-image 默认就是窗口程序（带控制台的启动器会把黑窗口带出来）
+& $JPackage @JPArgs
 if ($LASTEXITCODE -ne 0) { throw 'jpackage 失败' }
 
 Write-Host '=== Step 4: 产物校验 ===' -ForegroundColor Cyan

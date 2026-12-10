@@ -54,7 +54,7 @@ import java.util.List;
  */
 public class MainApp extends javafx.application.Application {
 
-    public static final String APP_TITLE = "DSViz — 数据结构虚拟实验演示平台";
+    public static final String APP_TITLE = "构序 StructView — 数据结构虚拟实验演示平台";
 
     private static final List<String> SAMPLES = List.of(
             "seqlist-insert", "seqlist-delete", "singly-build", "singly-build-head",
@@ -148,6 +148,7 @@ public class MainApp extends javafx.application.Application {
         Scene scene = new Scene(root, fitWidth(), fitHeight());
         scene.getStylesheets().add(getClass().getResource("/dsviz.css").toExternalForm());
         stage.setTitle(APP_TITLE);
+        loadAppIcon(stage);
         stage.setScene(scene);
         stage.setMinWidth(1024);
         stage.setMinHeight(680);
@@ -919,6 +920,30 @@ public class MainApp extends javafx.application.Application {
     private void selectAiTab() {
         if (bottomTabs != null && aiTab != null) {
             bottomTabs.getSelectionModel().select(aiTab);
+        }
+    }
+
+    /**
+     * 任务栏/窗口图标（TASK-0014 §三-2）。
+     *
+     * <p><b>加载失败必须降级</b>：图标只是装饰，缺了它程序照样要能打开
+     * （历史上就有"资源路径写错导致启动直接崩"的坑）。所以这里吞掉一切异常，
+     * 只在 stderr 留一行提示。
+     */
+    private void loadAppIcon(javafx.stage.Stage stage) {
+        try (var in = getClass().getResourceAsStream("/app-icon.png")) {
+            if (in == null) {
+                System.err.println("[icon] 没找到 /app-icon.png，使用系统默认图标");
+                return;
+            }
+            javafx.scene.image.Image img = new javafx.scene.image.Image(in);
+            if (img.isError()) {
+                System.err.println("[icon] app-icon.png 读取失败：" + img.getException());
+                return;
+            }
+            stage.getIcons().add(img);
+        } catch (Exception e) {
+            System.err.println("[icon] 图标加载失败（已降级，不影响使用）：" + e);
         }
     }
 

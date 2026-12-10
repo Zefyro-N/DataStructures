@@ -1,4 +1,4 @@
-# PROJECT.md — DSViz 项目上下文与实现约定
+# PROJECT.md — 构序 StructView 项目上下文与实现约定
 
 > 本文件记录**耐用**的项目上下文：定位、架构、硬约束、实现约定、决策与理由。
 > 按 `AGENTS.md` 的约定，技术决策一旦写入这里，普通功能开发不得随意推翻。
@@ -540,3 +540,17 @@ UI ↔ core 之间只传 `AiRequest` / `AiResult` / `AiConfig` 三个普通对�
 `run()` 里重新拼启动配置时用了 `Map.of()`，**示例的实参全被丢成 0**：
 `bitree-inorder` 因此只剩 3 帧（`T=NULL`）、`seqlist-insert` 的 `i/e` 一直是 0。
 改为 `base.args()` 后示例按 json 的实参运行（`bitree-inorder` 57 帧、in-order 输出 `D B E`）。
+
+---
+
+## 22. 品牌落地（TASK-0014）
+
+| 项 | 值 |
+|---|---|
+| 产品名 | **构序**（中文） / **StructView**（英文） |
+| 窗口标题 | `构序 StructView — 数据结构虚拟实验演示平台` |
+| 运行时可执行文件 | `dist\StructView\StructView.exe` |
+| 单文件包 | `dist\StructView-portable-<版本>-win64.zip` |
+| 图标（打包） | `assets/StructViewLogo.ico`（7 个尺寸 16–256），jpackage `--icon` |
+| 图标（运行时） | `src/main/resources/app-icon.png`（`stage.getIcons()`，**加载失败自动降级**） |
+| **刻意不改** | Java 包名 `com.dsviz`、`pom.xml` 的 `artifactId`（`dsviz`）、`target/dist/DSViz.jar`、`%APPDATA%\DSViz\ai.json`（已有用户的配置路径） |

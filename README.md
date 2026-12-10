@@ -1,4 +1,4 @@
-# DSViz — 数据结构虚拟实验演示平台
+# 构序 StructView — 数据结构虚拟实验演示平台
 
 > **粘贴严蔚敏教材原样 C 代码 → 自研解释器真实执行 → 视图同步可视化**
 >
@@ -90,31 +90,31 @@ mvn -B javafx:run
 ```powershell
 # 先保证 target\dist\DSViz.jar 是最新的，然后
 powershell -ExecutionPolicy Bypass -File .\build-portable.ps1
-# 产物：dist\DSViz\DSViz.exe（app-image，自带 JRE 与 JavaFX 原生库）
-# 分发用的单文件包：dist\DSViz-portable-<版本>-win64.zip
+# 产物：dist\StructView\StructView.exe（app-image，自带 JRE 与 JavaFX 原生库）
+# 分发用的单文件包：dist\StructView-portable-<版本>-win64.zip
 ```
 
-脚本内置三条硬校验：`.so` 必须为 0、`.dll` 必须 ≥ 40、`DSViz.exe` 必须存在——
+脚本内置三条硬校验：`.so` 必须为 0、`.dll` 必须 ≥ 40、`StructView.exe` 必须存在——
 出现 `.so` 说明构建环境不是 Windows 原生（WSL/Linux 打的包在 Windows 上起不来）。
 
 **当前交付的便携版**（本版实测）
 
 | 项 | 值 |
 |---|---|
-| 可执行文件 | `dist\DSViz\DSViz.exe`（0.43 MB，随包 JRE 合计约 164 MB） |
-| 单文件包 | `dist\DSViz-portable-0.1.0-win64.zip`（64.6 MB） |
+| 可执行文件 | `dist\StructView\StructView.exe`（0.43 MB，随包 JRE 合计约 164 MB） |
+| 单文件包 | `dist\StructView-portable-0.1.0-win64.zip`（64.6 MB） |
 | 校验 | `.so = 0`、`.dll = 90` |
 | 启动验证 | 已用 exe 实机启动并截图（`p7-portable.png`）：窗口标题正确、396 帧、三视图正常 |
 
-命令行参数与 `java -jar` 完全一致（示例：`DSViz.exe --sample=graph-prim --frame=120`）。
+命令行参数与 `java -jar` 完全一致（示例：`StructView.exe --sample=graph-prim --frame=120`）。
 
 ### 每轮交付固定流程（本仓库约定）
 
 | # | 步骤 | 命令 / 产物 |
 |---|---|---|
 | 1 | 全量构建与测试 | `mvn -B clean verify`（测试数随时间增长，全绿才算过） |
-| 2 | 打便携版 | `powershell -File .\build-portable.ps1` → `dist\DSViz\DSViz.exe` |
-| 3 | 压单文件包 | `Compress-Archive` → `dist\DSViz-portable-<版本>-win64.zip` |
+| 2 | 打便携版 | `powershell -File .\build-portable.ps1` → `dist\StructView\StructView.exe` |
+| 3 | 压单文件包 | `Compress-Archive` → `dist\StructView-portable-<版本>-win64.zip` |
 | 4 | **真实启动验证** | 用 exe 启动并截图（不是"文件存在"就算过） |
 | 5 | 更新文档 | `README.md`（能力/示例/便携版）与 `PROJECT.md`（设计与口径） |
 | 6 | git 提交 | 一条提交说明「做了什么 + 实测数字」，工作区必须干净 |
