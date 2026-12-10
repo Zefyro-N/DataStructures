@@ -484,7 +484,7 @@ public final class LogicBuilder {
                 break;
             }
             String label = nodeLabel(st, cur);
-            nodes.add(new Event.Node(id, label, hex(cur), stateOf(cur, ptrs, false)));
+            nodes.add(new Event.Node(id, label, hex(cur), stateOf(cur, ptrs, false), cur));
             if (firstId == null) {
                 firstId = id;
             }
@@ -649,7 +649,7 @@ public final class LogicBuilder {
         for (int i = 0; i < nodes.size(); i++) {
             Event.Node n = nodes.get(i);
             if (n.id().equals(hid) && !"active".equals(n.state())) {
-                nodes.set(i, new Event.Node(n.id(), n.label(), n.sub(), "active"));
+                nodes.set(i, new Event.Node(n.id(), n.label(), n.sub(), "active", n.addr()));
                 return;
             }
         }
@@ -805,7 +805,8 @@ public final class LogicBuilder {
         }
         String label = wOff >= 0 ? String.valueOf(mem.readInt(addr + wOff))
                 : nodeLabel(st, addr);
-        nodes.add(new Event.Node(id, label, "[" + idx + "]", stateOf(addr, pointerValues(), false)));
+        nodes.add(new Event.Node(id, label, "[" + idx + "]"
+                , stateOf(addr, pointerValues(), false), addr));
         int l = mem.readInt(addr + lOff);
         if (l != 0 && l != -1) {
             String lid = walkIndex(st, base, es, count, l, lOff, rOff, wOff,
@@ -848,7 +849,7 @@ public final class LogicBuilder {
             return null;
         }
         seen.add(addr);
-        nodes.add(new Event.Node(id, nodeLabel(st, addr), hex(addr), stateOf(addr, ptrs, false)));
+        nodes.add(new Event.Node(id, nodeLabel(st, addr), hex(addr), stateOf(addr, ptrs, false), addr));
         int lOff = aliasOffset(st, "lchild");
         int rOff = aliasOffset(st, "rchild");
         int ltagOff = fieldOffset(st, "ltag");
@@ -934,7 +935,7 @@ public final class LogicBuilder {
                 state = "normal";
             }
             String id = String.valueOf(i);
-            nodes.add(new Event.Node(id, String.valueOf(v[i]), String.valueOf(i), state));
+            nodes.add(new Event.Node(id, String.valueOf(v[i]), String.valueOf(i), state, addr));
         }
         // 游标：可见的整数变量里，名字像游标且值落在下标范围内
         for (Map.Entry<String, LValue> e : vars.entrySet()) {
@@ -1068,8 +1069,9 @@ public final class LogicBuilder {
                 int v = fs[c] == null ? 0 : (fs[c].type == CType.CHAR
                         ? mem.readByte(base + r * es + fs[c].offset) & 0xFF
                         : mem.readInt(base + r * es + fs[c].offset));
+                int tAddr = fs[c] == null ? 0 : base + r * es + fs[c].offset;
                 nodes.add(new Event.Node("t" + r + "_" + c, String.valueOf(v),
-                        "[" + (r - 1) + "][" + c + "]", "normal"));
+                        "[" + (r - 1) + "][" + c + "]", "normal", tAddr));
             }
         }
         List<Event.Mark> marks = new ArrayList<>();
@@ -1870,8 +1872,10 @@ public final class LogicBuilder {
         List<Event.Node> nodes = new ArrayList<>();
         for (int i = 0; i < rows; i++) {
             for (int j = 0; j < cols; j++) {
-                String lb = labelAt(base + (i * cols + j) * Math.max(1, elemSize), elem);
-                nodes.add(new Event.Node("g" + i + "_" + j, lb, "[" + i + "][" + j + "]", "normal"));
+                int cellAddr = base + (i * cols + j) * Math.max(1, elemSize);
+                String lb = labelAt(cellAddr, elem);
+                nodes.add(new Event.Node("g" + i + "_" + j, lb, "[" + i + "][" + j + "]",
+                        "normal", cellAddr));
             }
         }
         return new Event.Logic(Event.Layout.GRID, nodes, List.of(), marks,
@@ -1909,9 +1913,10 @@ public final class LogicBuilder {
         List<Event.Node> nodes = new ArrayList<>();
         List<Event.Mark> marks = new ArrayList<>();
         for (int i = 0; i < n && i < MAX_NODES; i++) {
+            int slotAddr = base + arrF.offset + i * arr.elem.size();
             nodes.add(new Event.Node("s" + i,
-                    labelAt(base + arrF.offset + i * arr.elem.size(), arr.elem),
-                    "[" + i + "]", "normal"));
+                    labelAt(slotAddr, arr.elem),
+                    "[" + i + "]", "normal", slotAddr));
         }
         return new Event.Logic(vertical ? Event.Layout.VLIST : Event.Layout.LIST, nodes, List.of(), marks,
                 "逻辑结构：线性表（顺序存储，" + n + " / " + arr.len + "）");

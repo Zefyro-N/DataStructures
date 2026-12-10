@@ -104,6 +104,56 @@ public final class DetailView extends BorderPane {
         return s.length() > 14 ? s.substring(0, 14) + "…" : s;
     }
 
+    /** 选中结点时的详情（TASK-0017 §二-3）：id / label / sub / state / addr + 所在块摘要。 */
+    public void showNode(Event.Node nd, Event.BlockView block) {
+        if (nd == null) {
+            return;
+        }
+        frameLine.setText("选中结点　" + nd.id());
+        StringBuilder sb = new StringBuilder();
+        sb.append("label = ").append(nd.label() == null ? "" : nd.label());
+        sb.append("　sub = ").append(nd.sub() == null ? "" : nd.sub());
+        sb.append("　state = ").append(nd.state() == null ? "normal" : nd.state());
+        sb.append("　addr = ").append(nd.addr() == 0 ? "无对应内存（如顶点标签）"
+                : String.format("0x%04X", nd.addr()));
+        frameNote.setText(sb.toString());
+        if (block == null) {
+            counts.setText(nd.addr() == 0 ? "该对象没有对应的内存块" : "（当前帧里找不到该地址所在的块）");
+            vars.getItems().setAll("—");
+        } else {
+            counts.setText("所在块 " + block.id() + "　@" + String.format("0x%04X", block.addr())
+                    + "　" + block.size() + "B　" + block.cells().size() + " 格　" + block.role());
+            List<String> cells = new ArrayList<>();
+            for (Event.CellView c : block.cells()) {
+                cells.add(String.format("%-18s %-14s %s", c.k(), oneLine(c.v()),
+                        c.addr() == 0 ? "" : String.format("0x%04X", c.addr())));
+            }
+            vars.getItems().setAll(cells);
+        }
+    }
+
+    /** 选中内存单元/块时的详情：块信息 + 与之关联的逻辑结点。 */
+    public void showBlock(Event.BlockView block, int addr, List<Event.Node> linked) {
+        if (block == null) {
+            frameLine.setText("选中内存 " + String.format("0x%04X", addr));
+            frameNote.setText("当前帧里没有包含该地址的块");
+            counts.setText("");
+            vars.getItems().setAll("—");
+            return;
+        }
+        frameLine.setText("选中内存 " + String.format("0x%04X", addr) + "　（块 " + block.id() + "）");
+        frameNote.setText("块地址 " + String.format("0x%04X", block.addr()) + "　大小 " + block.size()
+                + "B　" + block.cells().size() + " 格　字段 " + block.role()
+                + (block.tag() == null ? "" : "　tag " + block.tag()));
+        counts.setText("关联逻辑结点 " + linked.size() + " 个");
+        List<String> lines = new ArrayList<>();
+        for (Event.Node n : linked) {
+            lines.add(n.id() + "　label=" + n.label() + "　sub=" + n.sub()
+                    + "　" + String.format("0x%04X", n.addr()));
+        }
+        vars.getItems().setAll(lines.isEmpty() ? List.of("（没有逻辑结点指向这块内存）") : lines);
+    }
+
     /** 三档判定的问题列表（由 MainApp 在判定完成时调用）。 */
     public void setVerdict(String badge, List<String> problems) {
         if (problems == null || problems.isEmpty()) {

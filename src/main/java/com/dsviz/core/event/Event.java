@@ -62,7 +62,17 @@ public record Event(int seq, int line, int col, Kind kind,
      * {@code swap}（本帧刚被写入，如交换中）/ {@code done}（已在最终位置，仅 BARS 与 visited 用）/ {@code dim}。
      * 所有取值都来自执行事实（写入/读取/位置判定），视图不得自行推断。
      */
-    public record Node(String id, String label, String sub, String state) {
+    /**
+     * @param addr 该结点对应的<b>内存地址</b>；{@code 0} 表示"没有对应内存对象"
+     *             （如 GRAPH 的顶点，它只是一个标签）。由<b>引擎</b>填，视图不得自行推算
+     *             （TASK-0017 / DESIGN v1.4 §A，Owner 已批准）。
+     */
+    public record Node(String id, String label, String sub, String state, int addr) {
+
+        /** 4 参便捷构造：{@code addr = 0}（既有调用点不用改）。 */
+        public Node(String id, String label, String sub, String state) {
+            this(id, label, sub, state, 0);
+        }
     }
 
     /**

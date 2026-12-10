@@ -64,6 +64,70 @@ public final class LogicView extends Pane {
     private Event.Logic logic = Event.Logic.EMPTY;
     private List<Event.StatView> stats = List.of();
     private String placeholder;
+
+    // ---- TASK-0017：命中测试与"内存 → 逻辑"联动 ----
+    private final Map<String, double[]> hitRects = new HashMap<>();
+    private final Map<String, Event.Node> nodesById = new HashMap<>();
+    /** 被选中的结点 id（null = 未选中）。 */
+    private String selectedId;
+    /** 被高亮的地址（由内存视图点选触发，0 = 无）。 */
+    private int highlightAddr;
+    private int highlightLen;
+    private java.util.function.Consumer<Event.Node> onNodeSelected;
+    private Runnable onClearSelection;
+
+    public void setOnNodeSelected(java.util.function.Consumer<Event.Node> c) {
+        this.onNodeSelected = c;
+    }
+
+    public void setOnClearSelection(Runnable r) {
+        this.onClearSelection = r;
+    }
+
+    /** 由内存视图点单元触发：高亮 addr 命中的结点（或落在 [addr, addr+len) 的结点）。 */
+    public void setHighlightAddr(int addr, int len) {
+        this.highlightAddr = addr;
+        this.highlightLen = len;
+        redraw();
+    }
+
+    public void clearSelection() {
+        selectedId = null;
+        highlightAddr = 0;
+        highlightLen = 0;
+        redraw();
+    }
+
+    public String selectedId() {
+        return selectedId;
+    }
+
+    /** 命中测试：返回点中的结点（没有命中返回 null）。 */
+    public Event.Node hitTest(double x, double y) {
+        for (Map.Entry<String, double[]> en : hitRects.entrySet()) {
+            double[] r = en.getValue();
+            if (x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]) {
+                return nodesById.get(en.getKey());
+            }
+        }
+        return null;
+    }
+
+    /** 选中某个结点并回调（MainApp 负责联动内存与详情页）。 */
+    public void select(Event.Node nd) {
+        selectedId = nd == null ? null : nd.id();
+        if (nd != null && onNodeSelected != null) {
+            onNodeSelected.accept(nd);
+        }
+        redraw();
+    }
+
+    public void selectById(String id) {
+        Event.Node nd = nodesById.get(id);
+        if (nd != null) {
+            select(nd);
+        }
+    }
     /** 当前图是否为有向图（由引擎的 caption 指明）。 */
     private boolean directed;
 
@@ -74,6 +138,27 @@ public final class LogicView extends Pane {
         widthProperty().addListener((o, a, b) -> redraw());
         heightProperty().addListener((o, a, b) -> redraw());
         setStyle("-fx-background-color: white;");
+        setOnMouseClicked(ev -> {
+            Event.Node nd = hitTest(ev.getX(), ev.getY());
+            if (nd != null) {
+                select(nd);
+            } else {
+                selectedId = null;
+                if (onClearSelection != null) {
+                    onClearSelection.run();
+                }
+                redraw();
+            }
+        });
+    }
+
+    /** Esc 取消选中（由 MainApp 统一转发场景级按键）。 */
+    public void escape() {
+        selectedId = null;
+        if (onClearSelection != null) {
+            onClearSelection.run();
+        }
+        redraw();
     }
 
     public void render(Event e) {
@@ -115,6 +200,11 @@ public final class LogicView extends Pane {
             g.fillText(placeholder != null ? placeholder : "（本帧没有可绘制的逻辑结构）", w / 2, h / 2);
             return;
         }
+        hitRects.clear();
+        nodesById.clear();
+        for (Event.Node nd : L.nodes()) {
+            nodesById.put(nd.id(), nd);
+        }
         if (L.caption() != null && !L.caption().isBlank()) {
             g.setFont(F_CAP);
             g.setFill(CAPTION);
@@ -152,6 +242,7 @@ public final class LogicView extends Pane {
                 y = 52;
             }
             pos.put(nodes.get(i).id(), new double[]{x, y, bw, bh});
+            hitRects.put(nodes.get(i).id(), new double[]{x, y, bw, bh});
         }
         // 边
         for (Event.Edge ed : L.edges()) {
@@ -253,11 +344,25 @@ public final class LogicView extends Pane {
             default -> {
             }
         }
+        boolean selected = nd.id().equals(selectedId);
+        boolean linked = highlightAddr != 0 && nd.addr() != 0
+                && (nd.addr() == highlightAddr
+                    || (nd.addr() >= highlightAddr && nd.addr() < highlightAddr + Math.max(1, highlightLen)));
         g.setFill(fill);
         g.fillRoundRect(x, y, w, h, 7, 7);
         g.setStroke(line);
         g.setLineWidth(lw);
         g.strokeRoundRect(x, y, w, h, 7, 7);
+        if (linked) {
+            g.setStroke(Color.web("#1A4AA8"));
+            g.setLineWidth(2.6);
+            g.strokeRoundRect(x - 1.5, y - 1.5, w + 3, h + 3, 8, 8);
+        }
+        if (selected) {
+            g.setStroke(Color.web("#D92B4B"));
+            g.setLineWidth(3.2);
+            g.strokeRoundRect(x - 3, y - 3, w + 6, h + 6, 10, 10);
+        }
         g.setFill(txt);
         g.setFont(F_MAIN);
         g.setTextAlign(TextAlignment.CENTER);
@@ -349,6 +454,18 @@ public final class LogicView extends Pane {
             g.setStroke(BAR_EDGE);
             g.setLineWidth(1);
             g.strokeRect(x, y, bw, bh);
+            boolean sel = nd.id().equals(selectedId);
+            boolean linkedBar = highlightAddr != 0 && nd.addr() == highlightAddr;
+            if (linkedBar) {
+                g.setStroke(Color.web("#1A4AA8"));
+                g.setLineWidth(2.6);
+                g.strokeRect(x - 1.5, y - 1.5, bw + 3, bh + 3);
+            }
+            if (sel) {
+                g.setStroke(Color.web("#D92B4B"));
+                g.setLineWidth(3.0);
+                g.strokeRect(x - 3, y - 3, bw + 6, bh + 6);
+            }
             // 柱上数值
             g.setFont(F_SUB);
             g.setFill(TEXT);
@@ -359,6 +476,7 @@ public final class LogicView extends Pane {
             g.setFill(SUB);
             g.fillText(nd.sub() == null ? String.valueOf(i) : nd.sub(), cx, baseY + 13);
             pos.put(nd.id(), new double[]{x, y, bw, bh});
+            hitRects.put(nd.id(), new double[]{x, y, bw, bh});
         }
         // 游标（i / j / pivot / min …）
         g.setFont(F_MARK);
@@ -466,6 +584,7 @@ public final class LogicView extends Pane {
             int o = order.getOrDefault(n.id(), 0);
             int d = depth.getOrDefault(n.id(), 0);
             pos.put(n.id(), new double[]{x0 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
+            hitRects.put(n.id(), new double[]{x0 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
         }
         // 先画孩子边，再画线索（虚线），最后画结点
         for (Event.Edge e : L.edges()) {
@@ -538,8 +657,10 @@ public final class LogicView extends Pane {
         Map<String, double[]> pos = new HashMap<>();
         for (int i = 0; i < n; i++) {
             double ang = -Math.PI / 2 + i * 2 * Math.PI / Math.max(1, n);
-            pos.put(L.nodes().get(i).id(), new double[]{
-                    cx + r * Math.cos(ang) - 17, cy + r * Math.sin(ang) - 17, 34, 34});
+            double[] rect = new double[]{
+                    cx + r * Math.cos(ang) - 17, cy + r * Math.sin(ang) - 17, 34, 34};
+            pos.put(L.nodes().get(i).id(), rect);
+            hitRects.put(L.nodes().get(i).id(), rect);
         }
         for (Event.Edge e : L.edges()) {
             double[] s = pos.get(e.from());

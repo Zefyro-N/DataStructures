@@ -81,6 +81,31 @@ public final class MemView extends Pane {
         setStyle("-fx-background-color: white;");
     }
 
+    // ---- TASK-0017：命中测试与"逻辑 → 内存"高亮 ----
+    private final Map<String, double[]> lastBlockRects = new HashMap<>();
+    private final Map<String, double[]> lastCellRects = new HashMap<>();
+    /** 要高亮的地址（0 = 不高亮）与"包含它"的块的字节范围。 */
+    private int highlightAddr;
+    private int highlightLen;
+    private java.util.function.IntConsumer onAddrSelected;
+
+    public void setOnAddrSelected(java.util.function.IntConsumer c) {
+        this.onAddrSelected = c;
+    }
+
+    /** 由逻辑视图点结点触发：高亮 addr 所在的块与单元。 */
+    public void setHighlight(int addr, int len) {
+        this.highlightAddr = addr;
+        this.highlightLen = len;
+        redraw();
+    }
+
+    public void clearHighlight() {
+        this.highlightAddr = 0;
+        this.highlightLen = 0;
+        redraw();
+    }
+
     public void render(Event e) {
         this.placeholder = null;
         this.event = e;
@@ -136,6 +161,8 @@ public final class MemView extends Pane {
 
         Map<String, double[]> blockRects = new HashMap<>();
         Map<String, double[]> cellRects = new HashMap<>();
+        lastBlockRects.clear();
+        lastCellRects.clear();
 
         long prevEnd = -1;
         double x = 8;
@@ -163,6 +190,64 @@ public final class MemView extends Pane {
 
         // ---- 箭头（最后画，压在块上面） ----
         drawArrows(g, varRects, blockRects, cellRects, blocks);
+        lastBlockRects.putAll(blockRects);
+        lastCellRects.putAll(cellRects);
+        highlightRect(g);
+    }
+
+    /** 联动高亮：命中的块描蓝框，命中的那一格再叠一层更粗的框。 */
+    private void highlightRect(GraphicsContext g) {
+        if (highlightAddr == 0) {
+            return;
+        }
+        g.setStroke(Color.web("#1A4AA8"));
+        g.setLineWidth(2.2);
+        for (Map.Entry<String, double[]> en : lastBlockRects.entrySet()) {
+            for (Event.BlockView b : event.blocks()) {
+                if (!b.id().equals(en.getKey())) {
+                    continue;
+                }
+                int end = b.addr() + b.size();
+                boolean inside = highlightAddr >= b.addr() && highlightAddr < end;
+                if (b.addr() == highlightAddr || inside) {
+                    double[] r = en.getValue();
+                    g.strokeRoundRect(r[0] - 1.5, r[1] - 1.5, r[2] + 3, r[3] + 3, 4, 4);
+                }
+            }
+        }
+        for (Event.BlockView b : event.blocks()) {
+            for (int i = 0; i < b.cells().size(); i++) {
+                Event.CellView c = b.cells().get(i);
+                if (c.addr() == 0 || c.addr() != highlightAddr) {
+                    continue;
+                }
+                double[] r = lastCellRects.get(b.id() + ":" + i);
+                if (r != null) {
+                    g.setLineWidth(3.0);
+                    g.setStroke(Color.web("#D92B4B"));
+                    g.strokeRect(r[0], r[1], r[2], r[3]);
+                    g.setLineWidth(2.2);
+                    g.setStroke(Color.web("#1A4AA8"));
+                }
+            }
+        }
+    }
+
+    /** 命中测试：返回点中的单元地址（没有命中返回 0）。 */
+    public int hitTest(double x, double y) {
+        for (Map.Entry<String, double[]> en : lastCellRects.entrySet()) {
+            double[] r = en.getValue();
+            if (x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]) {
+                String[] parts = en.getKey().split(":");
+                int idx = Integer.parseInt(parts[1]);
+                for (Event.BlockView b : event.blocks()) {
+                    if (b.id().equals(parts[0]) && idx < b.cells().size()) {
+                        return b.cells().get(idx).addr();
+                    }
+                }
+            }
+        }
+        return 0;
     }
 
     private void hint(GraphicsContext g, double w, double h, String text) {

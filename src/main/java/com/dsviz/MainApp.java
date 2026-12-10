@@ -97,6 +97,8 @@ public class MainApp extends javafx.application.Application {
     /** 底部 Tab 与 AI 面板（TASK-0010）。 */
     private Region outputHolder;
     private Label spaceLabel;
+    private Event currentEvent;
+    private int lastSeq = -1;
     private final com.dsviz.ui.LayoutStore layoutStore = new com.dsviz.ui.LayoutStore();
     private final com.dsviz.ui.SettingsStore settingsStore = new com.dsviz.ui.SettingsStore();
     private com.dsviz.ui.SettingsStore.Settings settings =
@@ -376,6 +378,11 @@ public class MainApp extends javafx.application.Application {
                         ev.consume();
                     }
                 }
+                case ESCAPE -> {
+                    logicView.escape();
+                    memView.clearHighlight();
+                    ev.consume();
+                }
                 default -> {
                 }
             }
@@ -415,6 +422,29 @@ public class MainApp extends javafx.application.Application {
                 case "bottom-collapsed" -> javafx.application.Platform.runLater(
                         () -> applyBottomState(BottomState.COLLAPSED));
                 case "settings" -> javafx.application.Platform.runLater(this::openSettings);
+                case "select-node" -> waitForFramesThen(() -> {
+                    if (currentEvent != null && currentEvent.logic() != null
+                            && !currentEvent.logic().nodes().isEmpty()) {
+                        logicView.select(currentEvent.logic().nodes().get(0));
+                    }
+                });
+                case "select-addr" -> waitForFramesThen(() -> {
+                    int a = 0;
+                    if (currentEvent != null) {
+                        for (Event.BlockView b : currentEvent.blocks()) {
+                            if (a == 0) {
+                                a = b.addr();
+                            }
+                        }
+                    }
+                    if (a != 0) {
+                        memView.setHighlight(a, blockLenAt(a));
+                        if (sidePanel != null) {
+                            sidePanel.selectDetail();
+                            sidePanel.detail().showBlock(blockAt(a), a, nodesAt(a, blockLenAt(a)));
+                        }
+                    }
+                });
                 case "save-layout" -> javafx.application.Platform.runLater(() -> {
                     javafx.application.Platform.runLater(() -> {
                         layoutStore.save(snapshotLayout());
@@ -661,6 +691,7 @@ public class MainApp extends javafx.application.Application {
         vertSplit.setOrientation(Orientation.VERTICAL);
         vertSplit.setDividerPositions(0.55);
 
+        wireLinking();
         callStrip = new com.dsviz.ui.CallStackStrip();
         callView = callStrip.view();
 
@@ -755,9 +786,80 @@ public class MainApp extends javafx.application.Application {
             case COMPACT -> "紧凑";
             default -> "折叠";
         };
-        spaceLabel.setText(String.format("中央 %.0f · 左栏%s · 底部%s%s",
-                center, leftCollapsed ? "折叠" : "展开", bottom,
+        // 口径分开（TASK-0017 §二-4②）：内容区与调用栈条不再混成一个"中央"
+        double content = vertSplit == null ? center : vertSplit.getWidth();
+        double strip = callStrip == null ? 0 : callStrip.getWidth();
+        spaceLabel.setText(String.format("内容 %.0f · 调用栈 %.0f · 左栏%s · 底部%s%s",
+                content, strip, leftCollapsed ? "折叠" : "展开", bottom,
                 "DOCKED".equals(sidePanelMode) ? " · 面板停靠" : ""));
+    }
+
+    /**
+     * 逻辑 ↔ 内存双向联动（TASK-0017 §二-2）：地址一律来自 {@code Node.addr}，视图不算地址。
+     */
+    private void wireLinking() {
+        logicView.setOnNodeSelected(nd -> {
+            int addr = nd.addr();
+            if (currentEvent != null && addr == 0) {
+                memView.clearHighlight();
+            } else if (currentEvent != null) {
+                memView.setHighlight(addr, blockLenAt(addr));
+            }
+            if (sidePanel != null) {
+                sidePanel.selectDetail();
+                sidePanel.detail().showNode(nd, blockAt(addr));
+            }
+        });
+        logicView.setOnClearSelection(() -> {
+            memView.clearHighlight();
+            if (sidePanel != null && currentEvent != null) {
+                sidePanel.detail().render(currentEvent);
+            }
+        });
+        memView.setOnAddrSelected(addr -> {
+            if (addr == 0) {
+                return;
+            }
+            Event.BlockView b = blockAt(addr);
+            int len = b == null ? 4 : b.size();
+            logicView.setHighlightAddr(addr, len);
+            if (sidePanel != null) {
+                sidePanel.selectDetail();
+                sidePanel.detail().showBlock(b, addr, nodesAt(addr, len));
+            }
+        });
+    }
+
+    /** 当前帧里包含该地址的块。 */
+    private Event.BlockView blockAt(int addr) {
+        if (currentEvent == null || addr == 0) {
+            return null;
+        }
+        for (Event.BlockView b : currentEvent.blocks()) {
+            if (addr >= b.addr() && addr < b.addr() + b.size()) {
+                return b;
+            }
+        }
+        return null;
+    }
+
+    private int blockLenAt(int addr) {
+        Event.BlockView b = blockAt(addr);
+        return b == null ? 4 : b.size();
+    }
+
+    /** 地址落在 [addr, addr+len) 的逻辑结点。 */
+    private java.util.List<Event.Node> nodesAt(int addr, int len) {
+        java.util.List<Event.Node> out = new java.util.ArrayList<>();
+        if (currentEvent == null || currentEvent.logic() == null) {
+            return out;
+        }
+        for (Event.Node n : currentEvent.logic().nodes()) {
+            if (n.addr() != 0 && n.addr() >= addr && n.addr() < addr + Math.max(1, len)) {
+                out.add(n);
+            }
+        }
+        return out;
     }
 
     /** 折叠/展开左栏（44px 图标条 ↔ 原宽度）。 */
@@ -1731,6 +1833,12 @@ public class MainApp extends javafx.application.Application {
             return;
         }
         long t0 = System.nanoTime();
+        // 切帧必须清选中（跨帧映射是陈旧的）；同一帧的重绘不清
+        if (e.seq() != lastSeq) {
+            logicView.clearSelection();
+            memView.clearHighlight();
+            lastSeq = e.seq();
+        }
         logicView.render(e);
         memView.render(e);
         callStrip.render(e);
@@ -1739,6 +1847,7 @@ public class MainApp extends javafx.application.Application {
             renderNanos.add(dt);
         }
 
+        currentEvent = e;
         noteIndex.setText("#" + e.seq());
         noteText.getStyleClass().remove("note-error");
         noteText.setText(e.note() == null ? "" : e.note());
@@ -1756,7 +1865,10 @@ public class MainApp extends javafx.application.Application {
         outputArea.setText(player.output());
         outputArea.positionCaret(outputArea.getText().length());
         if (sidePanel != null) {
-            sidePanel.detail().render(e);
+            // 有选中对象时详情页跟随选中，不被帧摘要覆盖
+            if (logicView == null || logicView.selectedId() == null) {
+                sidePanel.detail().render(e);
+            }
             sidePanel.log().setOutput(player.output());
         }
         if (oneLineOutput != null) {
@@ -1884,9 +1996,24 @@ public class MainApp extends javafx.application.Application {
             dump(w, "memView", memView);
             dump(w, "callStack", callView);
             dump(w, "bottom", root.getBottom());
+            // TASK-0017 §二-4③：存与测必须一致——这里给的就是布局里真正用的那几个数
+            w.println("leftColumn = " + (leftCollapsed ? 44 : (int) leftHolder.getWidth()));
+            w.println("callStackWidth = " + (int) callStrip.getWidth()
+                    + "（保存值 " + (int) Math.max(150, callStrip.getWidth()) + "）");
+            w.println("contentWidth = " + (int) vertSplit.getWidth());
+            w.println("centerRegion = " + (int) centerStack.getWidth());
+            w.println("splitterTotal = "
+                    + (int) Math.max(0, centerStack.getWidth() - vertSplit.getWidth()
+                            - callStrip.getWidth()));
+            w.flush();
         } catch (Exception ex) {
             ex.printStackTrace();
         }
+        // 诊断开关写完就退出（否则自动化只能强杀进程）
+        javafx.application.Platform.runLater(() -> {
+            javafx.application.Platform.exit();
+            System.exit(0);
+        });
     }
 
     private static void dump(java.io.PrintWriter w, String name, javafx.scene.Node n) {

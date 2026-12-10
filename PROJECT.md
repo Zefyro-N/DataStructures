@@ -614,3 +614,36 @@ AI 是**搬家不是改造**：`AiPanel` 原封不动挂进右侧「AI 助手」
 1. **折叠只换子节点不改 divider**：视觉上"代码栏折叠了"，但 SplitPane 仍按 716px 分配 → 中央宽度一点没变。必须同时 `setDividerPositions(44/总宽)`。
 2. **竖条宽度靠 divider 比例会被"上一次的宽度"带偏**：直接给 `callStrip` 设 pref/min/max = 150/180 + `dividerPositions(1.0)` 才稳定。
 3. **布局早期宽度为 0**：`applyResponsive` 必须 `width < 1200` 直接返回，否则启动瞬间会把左栏误折叠；落定后 400ms 再算一次校正竖条。
+
+---
+
+## 25. UI B3：`Node.addr` + 逻辑↔内存联动（TASK-0017）
+
+### 25.1 契约（DESIGN v1.4 §A，Owner 已批准）
+
+`Event.Node` 增第 5 分量 `int addr`，并保留 4 参便捷构造（`addr = 0`）。
+**地址由引擎给**，视图层不得自行推算——B3 之前正是因为"`Node.id` 与 `BlockView.id` 只有 TREE 同源"才决定加这个分量。
+
+填值规则（实测值）：
+
+| 布局 | 填什么 | 实测 |
+|---|---|---|
+| TREE | 结构体块地址（与 id 同源） | `0x0F80 / 0x0F98 …` |
+| LIST 链式 | 结点块地址 | `0x0F80 / 0x0FA0 …` |
+| LIST 顺序存储 | 槽位单元地址（基址 + i×元素大小） | `0x0F80 / 0x0F84 …`（步长 4） |
+| BARS | 第 i 柱的数组单元地址 | 步长 4 |
+| GRID | 单元格地址 | 行内步长 4 |
+| GRAPH | **0**（顶点只是标签） | 全部 0 |
+
+### 25.2 联动实现（全在 UI 层）
+
+- `LogicView`：绘制时记录每个结点矩形（`hitRects`）→ 点击命中 → `select(node)`；选中描红框，被联动命中描蓝框。
+- `MemView`：记录块/单元矩形 → 点击命中返回单元 `addr`；`setHighlight(addr,len)` 描蓝框块 + 红框单元。
+- `MainApp.wireLinking()`：两个方向互相驱动 + 详情页跟随；**切帧（`seq` 变化）清选中**；`Esc` 取消。
+- 地址→块的换算（`blockAt/blockLenAt/nodesAt`）都在 MainApp，视图不做业务判断。
+
+### 25.3 三条顺带修
+
+1. `--dump` / `--perf` / `--freeze-probe` / `--abort-probe` / `--ai-dump` 写完即 `exit(0)`（实测 `--dump` 4 秒 rc=0）。
+2. 状态栏口径拆开：`内容 788 · 调用栈 180 · 左栏展开 · 底部展开`（不再把竖条算进"中央"）。
+3. `layout.json` 存的 `stripWidth` 与 `--dump` 报的 `callStack` 同源（同一个 `getWidth()`）。
