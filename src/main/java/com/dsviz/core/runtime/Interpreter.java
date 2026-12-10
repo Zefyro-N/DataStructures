@@ -1584,7 +1584,7 @@ public final class Interpreter {
         mem.setMarking(false);
         Event.Logic logic = LogicBuilder.build(mem, visibleVars(), allArrayVars(), allVarChain(),
                 viewHint, viewRoot, viewDirected, this::idOf, this::isNodeDone, read, wrote,
-                treeGrown);
+                treeGrown, outerVarChain(), distanceLock);
         if (logic != null && logic.layout() == Event.Layout.TREE && logic.nodes().size() >= 2) {
             treeGrown = true;       // 这次运行真的长出树了，之后单结点帧也照常显示
         }
@@ -1606,6 +1606,30 @@ public final class Interpreter {
      * <p>为什么需要：Kruskal 在 {@code UnionSet(ru,rv)} 里写 set[]，此时栈顶帧是 UnionSet，
      * 而循环下标 {@code i} 在外层 Kruskal 帧里——只看栈顶就找不到它，边状态判不出来。
      */
+    /**
+     * 外层优先的变量链（TASK-0013 §三-1）：同名变量<b>保留最外层帧的绑定</b>。
+     *
+     * <p>用途：递归时形参 {@code T} 会遮蔽整棵树的根（{@code PreOrder(T)} 里的 {@code T=NULL}
+     * 只是"回退到空孩子"，不是"树不存在"）。根选择要看到<b>调用者帧</b>里的那个 {@code T}。
+     *
+     * <p>注意与 {@link #allVarChain()} 的区别：那个是"内层覆盖外层"（BARS 取循环下标要用当前值），
+     * 这里是"外层优先"（找根要用最初的绑定），两个语义都需要，不能合并。
+     */
+    private Map<String, LValue> outerVarChain() {
+        Map<String, LValue> out = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, LValue> e : globals.entrySet()) {
+            out.putIfAbsent(e.getKey(), e.getValue());
+        }
+        java.util.List<Frame> chain = new java.util.ArrayList<>(frames);
+        java.util.Collections.reverse(chain);          // 外层 → 内层
+        for (Frame fr : chain) {
+            for (Map.Entry<String, LValue> e : fr.locals.entrySet()) {
+                out.putIfAbsent(e.getKey(), e.getValue());
+            }
+        }
+        return out;
+    }
+
     private Map<String, LValue> allVarChain() {
         Map<String, LValue> out = new java.util.LinkedHashMap<>(globals);
         java.util.List<Frame> chain = new java.util.ArrayList<>(frames);
@@ -1821,6 +1845,13 @@ public final class Interpreter {
 
     /** 本次运行是否已经出现过 ≥2 结点的树（单结点"树"不显示，见 LogicBuilder.build）。 */
     private boolean treeGrown = false;
+    /**
+     * 距离矩阵的"整段判定"锁（TASK-0013 §三-2）。
+     *
+     * <p>一旦某帧观察到"矩阵数值随执行变化"，本段执行从此一律按距离矩阵显示 ——
+     * 演示中途从图突然变成表格比一直显示表格更糟，来回横跳更糟。
+     */
+    private final boolean[] distanceLock = {false};
 
     private String idOf(int addr) {
         Mem.Block b = mem.find(addr);

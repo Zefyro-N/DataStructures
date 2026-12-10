@@ -83,7 +83,7 @@ public final class LogicBuilder {
                                     java.util.function.IntPredicate isDone,
                                     Set<Integer> readAddrs, Set<Integer> wroteAddrs) {
         return build(mem, vars, arrays, outer, hint, root, directed, idOf, isDone,
-                readAddrs, wroteAddrs, true);
+                readAddrs, wroteAddrs, true, Map.of(), new boolean[]{false});
     }
 
     /**
@@ -102,11 +102,15 @@ public final class LogicBuilder {
                                     Function<Integer, String> idOf,
                                     java.util.function.IntPredicate isDone,
                                     Set<Integer> readAddrs, Set<Integer> wroteAddrs,
-                                    boolean treeGrown) {
+                                    boolean treeGrown, Map<String, LValue> outerRoots,
+                                    boolean[] distanceLock) {
         try {
             LogicBuilder b = new LogicBuilder(mem, vars, arrays, outer, idOf, isDone,
                     readAddrs, wroteAddrs);
             b.treeGrown = treeGrown;
+            b.outerRoots = outerRoots == null ? Map.of() : outerRoots;
+            b.rootHint = root;
+            b.distanceLock = distanceLock == null ? new boolean[]{false} : distanceLock;
             return b.doBuild(hint, root, directed);
         } catch (RuntimeException ex) {
             return Event.Logic.EMPTY;
@@ -115,6 +119,12 @@ public final class LogicBuilder {
 
     /** 本次运行是否已经出现过 ≥2 结点的树（见 build 的重载）。 */
     private boolean treeGrown = true;
+    /** 外层优先的变量链（找"整棵树的根"用，见 tree()）。 */
+    private Map<String, LValue> outerRoots = Map.of();
+    /** 启动配置里的 {@code view.root}（最高优先级）。 */
+    private String rootHint;
+    /** 距离矩阵整段判定锁（见 bareMatrixGraph）。 */
+    private boolean[] distanceLock = {false};
 
     private Event.Logic doBuild(Event.Layout hint, String root, Boolean directedOverride) {
         if (hint == Event.Layout.BARS) {
@@ -129,7 +139,9 @@ public final class LogicBuilder {
                 return indexTree;
             }
         }
-        if (hint == Event.Layout.TREE || (hint == null && (anyVarHas("lchild") || anyVarHas("left")))) {
+        if (hint == Event.Layout.TREE || (hint == null
+                && (anyVarHas("lchild") || anyVarHas("left")
+                    || anyVarHasIn(outerRoots, "lchild") || anyVarHasIn(outerRoots, "left")))) {
             return tree(findVar(hint == Event.Layout.TREE ? root : null, "lchild", "left", "lc"));
         }
         if (hint == Event.Layout.GRAPH || (hint == null
@@ -225,6 +237,30 @@ public final class LogicBuilder {
             }
         }
         return null;
+    }
+
+    /** 同 {@link #anyVarHas}，但在指定作用域里查（外层帧的树根也算）。 */
+    private static boolean anyVarHasIn(Map<String, LValue> scope, String... fieldNames) {
+        if (scope == null) {
+            return false;
+        }
+        for (LValue lv : scope.values()) {
+            CType.Struct st = asStructDeep(lv.type());
+            if (st == null) {
+                continue;
+            }
+            boolean all = true;
+            for (String f : fieldNames) {
+                if (!hasField(st, f)) {
+                    all = false;
+                    break;
+                }
+            }
+            if (all) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean anyVarHas(String... fieldNames) {
@@ -489,24 +525,35 @@ public final class LogicBuilder {
 
     // ============================ 树 ============================
 
-    private Event.Logic tree(LValue rootLv) {
-        if (rootLv == null) {
+    /**
+     * 画树（TASK-0013 §三-1 的根选择）。
+     *
+     * <p>根按优先级取：<b>① 启动配置 {@code view.root} → ② 最外层帧里符合条件的变量 → ③ 当前帧</b>。
+     * 这一条是递归遍历不闪的关键：{@code PreOrder(T)} 里的形参 {@code T} 会遮蔽整棵树的根，
+     * {@code T=NULL} 只是"回退到空孩子"，不是"树不存在"。
+     *
+     * <p>同时把<b>当前帧</b>那个指针指向的结点标 {@code active} —— 遍历时能看到"指针走到哪"。
+     */
+    private Event.Logic tree(LValue currentLv) {
+        Cand cand = pickTreeCand(currentLv);
+        if (cand == null) {
             return blockList();
         }
-        CType.Struct st = asStruct(rootLv.type());
-        if (st == null) {
-            return blockList();
-        }
+        CType.Struct st = cand.st;
+        int rootAddr = cand.addr;
         // 下标型树（TASK-0012 §二-2）：lchild/rchild 是 int 下标而不是指针。
-        // 只在指针型判不出来时才走这里 —— 两者互斥，指针型天然优先。
         if (isIndexTree(st)) {
-            Event.Logic idx = treeByIndex(st, baseOf(rootLv));
+            Event.Logic idx = treeByIndex(st, rootAddr, cand.hiAddr);
             if (idx != null) {
                 return idx;
             }
+            if (rootAddr == 0) {
+                return Event.Logic.EMPTY;       // 结构确实还没创建
+            }
         }
-        boolean isPtr = rootLv.type() instanceof CType.Ptr || rootLv.type() instanceof CType.Ref;
-        int rootAddr = isPtr ? rootLv.get().asInt() : rootLv.addr();
+        if (rootAddr == 0) {
+            return Event.Logic.EMPTY;           // 结构确实还没创建（如 bst-create 前几帧）
+        }
         Set<Integer> ptrs = pointerValues();
 
         List<Event.Node> nodes = new ArrayList<>();
@@ -516,9 +563,96 @@ public final class LogicBuilder {
         if (rootId == null) {
             return Event.Logic.EMPTY;
         }
+        highlight(nodes, cand.hiAddr);
         marks.add(new Event.Mark(rootId, "T", "top"));
         return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
                 "逻辑结构：二叉树（lchild / rchild 是父子关系的唯一来源）");
+    }
+
+    /** 一个"树根候选"：结构体类型 + 根地址 + 当前帧指针地址（高亮用，0 = 无）。 */
+    private record Cand(CType.Struct st, int addr, int hiAddr, String name) {
+    }
+
+    /** 根选择：配置 root > 最外层帧（且值非空）> 当前帧。 */
+    private Cand pickTreeCand(LValue currentLv) {
+        String preferred = rootHint;
+        Cand outer = candOf(outerRoots, preferred);
+        Cand cur = candOf(vars, preferred);
+        if (outer == null && cur == null) {
+            // 退路：调用方给的 LValue（可能是 root 指定的那个）
+            if (currentLv != null) {
+                CType.Struct st = asStructDeep(currentLv.type());
+                if (st != null) {
+                    return new Cand(st, baseOf(currentLv), 0, nameOf(currentLv));
+                }
+            }
+            return null;
+        }
+        int curAddr = cur == null ? 0 : cur.addr();
+        if (outer != null && outer.addr() != 0) {
+            return new Cand(outer.st(), outer.addr(), curAddr, outer.name());
+        }
+        if (cur != null && cur.addr() != 0) {
+            return new Cand(cur.st(), cur.addr(), curAddr, cur.name());
+        }
+        // 两边都为空：结构还没创建（bst-create 第 1–6 帧），交给调用方判 NONE
+        Cand base = outer != null ? outer : cur;
+        return new Cand(base.st(), 0, 0, base.name());
+    }
+
+    /** 在一组变量里找"树根候选"：优先同名，其次任何带 lchild/rchild 的结构体。 */
+    private Cand candOf(Map<String, LValue> map, String preferred) {
+        if (map == null || map.isEmpty()) {
+            return null;
+        }
+        if (preferred != null) {
+            LValue lv = map.get(preferred);
+            Cand c = toCand(lv);
+            if (c != null) {
+                return c;
+            }
+        }
+        for (Map.Entry<String, LValue> e : map.entrySet()) {
+            Cand c = toCand(e.getValue());
+            if (c != null) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private Cand toCand(LValue lv) {
+        if (lv == null) {
+            return null;
+        }
+        CType.Struct st = asStructDeep(lv.type());
+        if (st == null) {
+            return null;
+        }
+        int lo = aliasOffset(st, "lchild");
+        int ro = aliasOffset(st, "rchild");
+        if (lo < 0 || ro < 0) {
+            return null;
+        }
+        return new Cand(st, baseOf(lv), 0, nameOf(lv));
+    }
+
+    /** 把"当前帧指针指向的结点"标成 active（遍历时能看见指针走到哪）。 */
+    private void highlight(List<Event.Node> nodes, int hiAddr) {
+        if (hiAddr == 0 || nodes.isEmpty()) {
+            return;
+        }
+        String hid = idOf.apply(hiAddr);
+        if (hid == null) {
+            return;
+        }
+        for (int i = 0; i < nodes.size(); i++) {
+            Event.Node n = nodes.get(i);
+            if (n.id().equals(hid) && !"active".equals(n.state())) {
+                nodes.set(i, new Event.Node(n.id(), n.label(), n.sub(), "active"));
+                return;
+            }
+        }
     }
 
     // ======================= 下标型二叉树（哈夫曼 / 教材顺序存储） =======================
@@ -531,17 +665,38 @@ public final class LogicBuilder {
      * 只认一层，所以这里单独放宽，避免改动全局判定（那样会影响别的示例布局）。
      */
     private Event.Logic indexTreeAuto() {
-        for (LValue lv : vars.values()) {
-            CType.Struct st = asStructDeep(lv.type());
-            if (st == null || !isIndexTree(st)) {
-                continue;
-            }
-            Event.Logic got = treeByIndex(st, baseOf(lv));
-            if (got != null) {
-                return got;
+        // 外层帧优先（TASK-0013 §三-1）：递归/被调用函数里的同名形参不能遮住整棵树的根
+        for (Map<String, LValue> scope : List.of(outerRoots, vars)) {
+            for (LValue lv : scope.values()) {
+                CType.Struct st = asStructDeep(lv.type());
+                if (st == null || !isIndexTree(st)) {
+                    continue;
+                }
+                int base = baseOf(lv);
+                if (base == 0) {
+                    continue;               // 这一层还没拿到指针，换下一层
+                }
+                Event.Logic got = treeByIndex(st, base, baseOfCur(st));
+                if (got != null) {
+                    return got;
+                }
             }
         }
         return null;
+    }
+
+    /** 当前帧里同名字段指针的地址（下标型树的高亮目标）；找不到或为空返回 0。 */
+    private int baseOfCur(CType.Struct st) {
+        for (LValue lv : vars.values()) {
+            CType.Struct s2 = asStructDeep(lv.type());
+            if (s2 != null && s2.def == st.def) {
+                int v = baseOf(lv);
+                if (v != 0) {
+                    return v;
+                }
+            }
+        }
+        return 0;
     }
 
     /** 比 {@link #asStruct} 多解一层：{@code Ref(Ptr(Struct))}。 */
@@ -590,7 +745,7 @@ public final class LogicBuilder {
      *
      * @return 判不出（元素数 < 2、找不到根、结点数 < 2）时返回 {@code null}，由调用方退回指针型/块列表
      */
-    private Event.Logic treeByIndex(CType.Struct st, int base) {
+    private Event.Logic treeByIndex(CType.Struct st, int base, int hiAddr) {
         if (base == 0) {
             return null;
         }
@@ -1481,7 +1636,10 @@ public final class LogicBuilder {
             }
             // 距离矩阵（TASK-0012 §二-3）：方阵 + 对角全 0 + 有单元格被**反复改写**
             // ⇒ 这是 Floyd / 最短路在逐轮松弛，不是邻接关系，应看矩阵表格而不是图。
-            if (distanceMatrixEvidence(base, n, stride)) {
+            // 距离矩阵判定按**整段**（TASK-0013 §三-2）：一旦某帧观察到数值变化，本段执行
+            // 之后一律按表格显示；还没观察到时先按邻接矩阵出图。只允许切一次，不回切。
+            if (distanceLock[0] || distanceMatrixEvidence(base, n, stride)) {
+                distanceLock[0] = true;
                 return grid(lv, "逻辑结构：矩阵表格（" + e.getKey() + "[" + n + "][" + n
                         + "]：数值随执行逐轮变化，判定为距离矩阵，不是邻接矩阵）");
             }

@@ -131,6 +131,11 @@ public final class LaunchConfig {
         }
     }
 
+    /** 全部实参（界面重新拼配置时要带上，否则示例的实参会被丢成 0）。 */
+    public Map<String, JsonNode> args() {
+        return args;
+    }
+
     public JsonNode arg(String name) {
         return args.get(name);
     }

@@ -617,7 +617,10 @@ public class MainApp extends javafx.application.Application {
                 boolean sameAsSample = loadedSampleCode != null && !loadedSampleCode.isBlank()
                         && code.strip().equals(loadedSampleCode.strip());
                 // 把示例自带的预填输入带上（rand/scanf 的示例多半靠它无人值守跑完）
-                cfg = new LaunchConfig(base.entry, java.util.Map.of(), base.raw(),
+                // 注意：这里必须把 base 的 args 带上（TASK-0013 附带修复：原来传 Map.of()，
+                // 界面上跑示例时所有实参都被丢成 0 —— bitree-inorder 因此只剩 3 帧、
+                // seqlist-insert 的 i/e 一直是 0。与引擎无关，纯粹是界面拼配置时漏了）。
+                cfg = new LaunchConfig(base.entry, base.args(), base.raw(),
                         forcedView != null ? forcedView : (sameAsSample ? sampleViewLayout : null),
                         forcedRoot != null ? forcedRoot : (sameAsSample ? sampleViewRoot : null),
                         sampleInput, sampleInputText, base.viewDirected);
