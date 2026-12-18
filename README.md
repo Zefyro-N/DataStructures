@@ -1,3 +1,5 @@
+![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+
 # 构序 StructView — 数据结构虚拟实验演示平台
 
 > **粘贴严蔚敏教材原样 C 代码 → 自研解释器真实执行 → 视图同步可视化**

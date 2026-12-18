@@ -1,18 +1,26 @@
-# ---- 构建产物 ----
+# .gitignore（GitPush 自动生成，按需增删）
+
+# 通用
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak
+logs/
+*.swp
+
+# Java
 target/
+*.class
+.mvn/wrapper/maven-wrapper.jar
+out/
+
+# 已有
 dist/
 *.jar
-*.class
-
-# ---- IDE ----
-.idea/
-*.iml
-.vscode/
 *.ipr
 *.iws
-
-# ---- 运行期杂项 ----
-*.log
 hs_err_pid*.log
-*.tmp
-.DS_Store
