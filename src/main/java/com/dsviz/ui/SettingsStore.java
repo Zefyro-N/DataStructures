@@ -13,22 +13,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * 非几何类设置（TASK-0016 §三-3 / UI-DESIGN §7）：
- * 常规（恢复上次示例 / 字号）、AI 模块开关。
+ * 非几何类设置（TASK-0016 §三-3 / UI-DESIGN §7）：常规（恢复上次示例 / 字号）。
  *
- * <p><b>密钥绝不在这里</b>：{@code settings.json} 里没有、也不会有 {@code apiKey} 字段
- * （密钥只在进程内存 + 环境变量里；服务地址/模型名由 {@code AiConfig.save()} 单独保存）。
+ * <p>AI 相关字段已在 TASK-0018 彻底移除；旧文件里若还留着未知字段，
+ * Jackson 默认忽略，不影响启动。
  */
 public final class SettingsStore {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 设置快照。 */
-    public record Settings(boolean restoreSample, double fontSize,
-                           boolean aiCheck, boolean aiExplain) {
+    /** 设置快照（AI 相关字段已随 TASK-0018 移除；旧文件里多余字段会被自动忽略）。 */
+    public record Settings(boolean restoreSample, double fontSize) {
 
         public static Settings defaults() {
-            return new Settings(false, 13.0, true, true);
+            return new Settings(false, 13.0);
         }
     }
 
@@ -59,10 +57,8 @@ public final class SettingsStore {
             return new Settings(
                     n.path("restoreSample").isBoolean() ? n.path("restoreSample").asBoolean()
                             : def.restoreSample(),
-                    n.path("fontSize").isNumber() ? n.path("fontSize").asDouble() : def.fontSize(),
-                    n.path("aiCheck").isBoolean() ? n.path("aiCheck").asBoolean() : def.aiCheck(),
-                    n.path("aiExplain").isBoolean() ? n.path("aiExplain").asBoolean()
-                            : def.aiExplain());
+                    n.path("fontSize").isNumber() ? n.path("fontSize").asDouble()
+                            : def.fontSize());
         } catch (Exception e) {
             System.err.println("[settings] 读取失败，回落默认值：" + e);
             return def;
@@ -75,8 +71,6 @@ public final class SettingsStore {
             ObjectNode n = MAPPER.createObjectNode();
             n.put("restoreSample", s.restoreSample());
             n.put("fontSize", s.fontSize());
-            n.put("aiCheck", s.aiCheck());
-            n.put("aiExplain", s.aiExplain());
             // 明确不写 apiKey：从字段层面就不存在
             Files.writeString(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(n),
                     StandardCharsets.UTF_8);

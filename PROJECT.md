@@ -405,77 +405,6 @@ GRID 之前**接住它，四条判据缺一不可：
 
 ---
 
-## 18. AI 助手（TASK-0010，P6-a）
-
-### 18.1 分层（Owner 之后要重做 UI，这条是给他省事的）
-
-| 层 | 职责 | 硬约束 |
-|---|---|---|
-| `core/ai/*` | 配置、HTTP、提示词、错误分类 | **零 `javafx` import**；不打日志、不读 UI 状态 |
-| `ui/AiPanel`、`ui/AiSettingsDialog` | 收集输入、显示结果、转发事件 | **不拼提示词、不解析模型 JSON、不判定能不能跑** |
-
-UI ↔ core 之间只传 `AiRequest` / `AiResult` / `AiConfig` 三个普通对象。
-
-### 18.2 密钥策略
-
-- 来源：面板输入（进程内存）> 环境变量 `DSVIZ_AI_KEY`
-- **绝不落盘**：`AiConfig.save()` 的签名里没有 key 参数（从类型上杜绝），只写 `baseUrl` 与 `model`
-- 日志/异常里只出现打码形式
-
-### 18.3 错误分类
-
-`DNS / TIMEOUT / UNAUTHORIZED / NOT_FOUND / RATE_LIMIT / SERVER / BAD_RESPONSE / CANCELLED / OTHER`，
-每类一句人话 + 一句改法。网络错误与 5xx/429 **自动重试一次**；4xx 不重试。
-
-### 18.4 两个工程细节（踩过才知道）
-
-1. **`x-opencode-session` 头**：部分网关（实测 opencode.ai/zen）要求会话头，否则返回
-   `400 MissingSessionID`。客户端统一附一个随机 UUID，对普通服务商无害。
-2. **reasoning 吃掉 max_tokens**：带推理的模型会把预算全用在 `reasoning_content` 上、`content` 返回空串
-   （实测 deepseek-v4.1-flash 在 800 时 content 长度 0、reasoning 2907）。因此 explain 的预算放到 8000，
-   仍为空则自动升到 16000 重试一次；报错文案会点明"模型把 token 全用在推理上"。
-3. **IPv4 偏好**：本机实测 JDK 会先试 IPv6 卡到超时（curl 却正常），`Launcher` 里默认设
-   `java.net.preferIPv4Stack=true`；设 `DSVIZ_AI_NO_IPV4=1` 可关闭。
-
----
-
-## 19. AI 代码适配（TASK-0011，P6-b）
-
-### 19.1 分工（谁能说"行"）
-
-| 环节 | 谁负责 | 说明 |
-|---|---|---|
-| 生成改写 | 模型（`AiTask.ADAPT_CODE`） | 只输出 `{code, changes}`，是**候选人** |
-| 自审 | 模型（`AiTask.ADAPT_REVIEW`） | 默认怀疑；`pass=false` 触发一次重生成 |
-| 能不能用 | **`core.verify.VerifyGate`** | G0–G6，判据全部来自项目自己的引擎 |
-
-`core/ai` 仍然**零 javafx**；`ui/AdaptDialog` 只渲染 `VerifyGate.Report` 与 `LineDiff`，不解析模型 JSON。
-
-### 19.2 为什么必须有 G0
-
-上一轮（P6-a）暴露的真实风险：整份代码输出极易撞 `max_tokens`。被截断的代码能通过
-"看起来像 C"的一切检查——只有 `finish_reason` 与真编译器能拦住。因此 **G0 排第一**，
-且 `finish_reason != stop` 时**不做任何猜测**，直接拒绝。
-
-### 19.3 预算
-
-`max_tokens = clamp(输入行数 × 40, 4000, 16000)`；被截断时**放大到 `min(16000, ×2+3000)` 重试一次**。
-带 reasoning 的模型（如 deepseek-v4.1-flash）一次思考约 3k token，死守 4000 会让整份代码写不完。
-
-### 19.4 G6（比提示词更严的一关）
-
-提示词只把"算法行不得改动"列为**测试条款**；这里把它做成**运行时闸门**，因为这是唯一能自动
-检查"AI 有没有偷改算法"的地方。放行条件：该行 `why` 提到不支持的写法；或该行是**删除型**改动
-且整批改动里有一处说明了"这是不支持的写法"（删文件 IO 分支时必然要删 `if`/`return`）。
-
-### 19.5 已知边界
-
-- 片段（无 `main`）过不了 G3 —— 与"没有入口无法演示"一致，不是 Gate 的缺陷。
-- 交互式程序在试运行时第 21 次 `scanf` 会被判"预填数据用完"；Gate 视其为**通过**并写明原因
-  （真机 stdin 会 EOF），否则所有含 `while (scanf(...)==1)` 的教材代码都会被误拦。
-
----
-
 ## 20. 哈夫曼树与视图提示（TASK-0012）
 
 ### 20.1 三个问题的根因
@@ -598,7 +527,7 @@ mainSplit(SplitPane 水平)
 | 底部 | **只放输出**（去掉 Tab 栏） |
 | 右侧 | 详情 / 日志 / AI |
 
-AI 是**搬家不是改造**：`AiPanel` 原封不动挂进右侧「AI 助手」Tab，七关闸门与 diff 流程零改动。
+（TASK-0018：AI 功能已按 Owner 裁决彻底移除；右侧面板现为「详情」「日志」两 Tab。）
 
 ### 24.2 两个存储文件（刻意分开）
 
@@ -644,6 +573,18 @@ AI 是**搬家不是改造**：`AiPanel` 原封不动挂进右侧「AI 助手」
 
 ### 25.3 三条顺带修
 
-1. `--dump` / `--perf` / `--freeze-probe` / `--abort-probe` / `--ai-dump` 写完即 `exit(0)`（实测 `--dump` 4 秒 rc=0）。
+1. `--dump` / `--perf` / `--freeze-probe` / `--abort-probe` 写完即 `exit(0)`（实测 `--dump` 4 秒 rc=0）。
 2. 状态栏口径拆开：`内容 788 · 调用栈 180 · 左栏展开 · 底部展开`（不再把竖条算进"中央"）。
 3. `layout.json` 存的 `stripWidth` 与 `--dump` 报的 `callStack` 同源（同一个 `getWidth()`）。
+
+---
+
+## 26. AI 功能已于 2026-12-09 彻底移除（TASK-0018）
+
+Owner 实际使用后判定"用不到" ⇒ 连根拔除（不是隐藏、不是开关）：
+删除 `core/ai/**`（13 类）、`core/verify/**`（2 类）、`ui/AiPanel`、`ui/AiSettingsDialog`、
+`ui/AdaptDialog` 与 3 个 AI 测试文件（248 → 221 通过 / 0 跳过）；
+摘掉 `MainApp` 的 AI 入口/开关/方法、`SidePanel` 的 AI Tab、`SettingsDialog` 的 AI 分类、
+`SettingsStore` 的 `aiCheck/aiExplain` 字段。
+**保留**：三档判定（`InputVerdict` + `CodeSniffer`，纯本地静态分析）、Jackson（`LaunchConfig` 解析示例 json）、
+`Event` 契约、四视图、详情/日志 Tab。旧 `settings.json` 里的未知字段由 Jackson 默认忽略，不影响启动。

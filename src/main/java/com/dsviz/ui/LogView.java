@@ -19,7 +19,7 @@ import java.util.List;
  * 右侧面板的「日志」Tab（TASK-0016 §三-1）：
  * <ol>
  *   <li><b>完整 printf 输出历史</b>（底部只显示最近若干行，这里给全量）</li>
- *   <li><b>诊断记录</b>：三档判定结果、AI 校验结论（时间 + 摘要，<b>不含密钥</b>）</li>
+ *   <li><b>诊断记录</b>：三档判定结果与其它诊断结论（时间 + 摘要）</li>
  * </ol>
  */
 public final class LogView extends BorderPane {
@@ -33,7 +33,7 @@ public final class LogView extends BorderPane {
         output.setPromptText("完整的 printf 输出历史会出现在这里");
         diag.setEditable(false);
         diag.setStyle("-fx-font-family: 'Consolas', monospace; -fx-font-size: 11.5px;");
-        diag.setPromptText("三档判定 / AI 校验结论（时间 + 摘要，不含密钥）");
+        diag.setPromptText("三档判定等诊断结论（时间 + 摘要）");
 
         TabPane tabs = new TabPane();
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);

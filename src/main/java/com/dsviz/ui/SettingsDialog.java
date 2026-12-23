@@ -27,11 +27,10 @@ import javafx.stage.Window;
 import java.util.Optional;
 
 /**
- * 设置页（TASK-0016 §三-3 / UI-DESIGN §7）：五个分类，<b>没有"演示设置"</b>
- * （Owner 裁决：不预留任何演示模式相关内容）。
+ * 设置页（TASK-0016 §三-3 / UI-DESIGN §7）：<b>常规 / 工作区布局 / 关于与帮助</b> 三类。
  *
- * <p>纯 UI：不碰 {@code core/**}。AI 的服务地址/模型/密钥仍走既有的 {@link AiSettingsDialog}
- * （密钥只存内存），这里只放"模块开关"等非敏感项。
+ * <p>没有"演示设置"（Owner 裁决：不预留任何演示模式相关内容）；
+ * AI 分类已随 TASK-0018 彻底移除。
  */
 public final class SettingsDialog {
 
@@ -42,13 +41,11 @@ public final class SettingsDialog {
      * 弹出设置页。
      *
      * @param current 当前设置（读不到就是默认值）
-     * @param aiHost  打开 AI 配置对话框的回调（复用既有 AiSettingsDialog）
      * @param onResetLayout 恢复默认布局
      * @return 用户点「确定」时返回新设置
      */
     public static Optional<SettingsStore.Settings> show(Window owner,
                                                         SettingsStore.Settings current,
-                                                        Runnable aiHost,
                                                         Runnable onResetLayout) {
         Stage stage = new Stage();
         stage.initOwner(owner);
@@ -78,28 +75,6 @@ public final class SettingsDialog {
         add(general, 1, "编辑器字号", new HBox(8, font, fontVal));
         add(general, 2, "语言", lang);
         tabs.getTabs().add(new Tab("常规", pad(general)));
-
-        // ---------- AI 助手 ----------
-        CheckBox aiCheck = new CheckBox("代码与结构检查（本地三档 + 手动「检查」）");
-        aiCheck.setSelected(current.aiCheck());
-        CheckBox aiExplain = new CheckBox("执行状态解释（仅手动触发）");
-        aiExplain.setSelected(current.aiExplain());
-        Button aiConfig = new Button("服务地址 / 模型 / 密钥…");
-        aiConfig.setOnAction(e -> {
-            if (aiHost != null) {
-                aiHost.run();
-            }
-        });
-        Label keyNote = new Label("密钥只存在本次运行的进程内存里，关闭程序即失效；"
-                + "settings.json 里没有 apiKey 字段。");
-        keyNote.setWrapText(true);
-        keyNote.setStyle("-fx-font-size: 11.5px; -fx-text-fill: #5B6B80;");
-
-        GridPane ai = grid();
-        add(ai, 0, "模块开关", new VBox(4, aiCheck, aiExplain));
-        add(ai, 1, "连接配置", aiConfig);
-        add(ai, 2, "隐私", keyNote);
-        tabs.getTabs().add(new Tab("AI 助手", pad(ai)));
 
         // ---------- 工作区布局 ----------
         Label layoutNote = new Label("""
@@ -147,7 +122,7 @@ public final class SettingsDialog {
         final SettingsStore.Settings[] result = {null};
         ok.setOnAction(e -> {
             result[0] = new SettingsStore.Settings(restoreSample.isSelected(),
-                    Math.round(font.getValue()), aiCheck.isSelected(), aiExplain.isSelected());
+                    Math.round(font.getValue()));
             stage.close();
         });
         cancel.setOnAction(e -> stage.close());
