@@ -88,9 +88,9 @@ class StructureTermsTest {
                 caption("bitree-inorder", Event.Layout.TREE));
         assertEquals("逻辑结构：Linked list（逻辑相邻、物理不必相邻）",
                 caption("singly-build", Event.Layout.LIST));
-        assertEquals("逻辑结构：Linear list (sequential storage，6 / 8）",
+        assertEquals("逻辑结构：Linear list (sequential storage, 6 / 8)",
                 caption("seqlist-insert", Event.Layout.LIST));
-        assertEquals("逻辑结构：Binary tree (array-indexed：lchild/rchild 存的是下标，0 表示空）",
+        assertEquals("逻辑结构：Binary tree (array-indexed: lchild/rchild 存的是下标，0 表示空)",
                 last(sample("huffman"), Event.Layout.TREE).caption());
     }
 
@@ -139,6 +139,35 @@ class StructureTermsTest {
         Terms.setLang("en");
         String enBadge = com.dsviz.core.driver.InputVerdict.judge("class A { };", true).badge();
         assertEquals(zhBadge, enBadge, "三档判定角标不该变");
+    }
+
+    @Test
+    @DisplayName("括号配对（TASK-0021）：en 的括号/冒号/逗号都是半角且成对；zh 仍全角成对")
+    void bracketsPairInBothLanguages() {
+        for (String lang : new String[]{"zh", "en"}) {
+            Terms.setLang(lang);
+            String a = last(sample("huffman"), Event.Layout.TREE).caption();
+            String b = caption("seqlist-insert", Event.Layout.LIST);
+            for (String c : new String[]{a, b}) {
+                if ("en".equals(lang)) {
+                    assertEquals(count(c, '('), count(c, ')'), "en 半角括号必须成对：" + c);
+                    assertEquals(0, count(c, '（'), "en 不该出现全角左括号：" + c);
+                    assertEquals(0, count(c, '）'), "en 不该出现全角右括号：" + c);
+                } else {
+                    assertEquals(count(c, '（'), count(c, '）'), "zh 全角括号必须成对：" + c);
+                }
+            }
+        }
+    }
+
+    private static int count(String s, char ch) {
+        int n = 0;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == ch) {
+                n++;
+            }
+        }
+        return n;
     }
 
     @Test

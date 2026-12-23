@@ -86,4 +86,22 @@ public final class Terms {
     public static String t(Term term) {
         return isEnglish() ? term.en() : term.zh();
     }
+
+    // ---- 标点（TASK-0021 §三-1：带括号的术语要能配成对） ----
+    // 中文用全角（：，） ，英文用半角（: , )）。被拼接的"说明文字"本身保持中文不变。
+
+    /** 术语后面接说明时的冒号：中文「：」，英文 ": "。 */
+    public static String colon() {
+        return isEnglish() ? ": " : "：";
+    }
+
+    /** 两项之间的逗号：中文「，」，英文 ", "。 */
+    public static String comma() {
+        return isEnglish() ? ", " : "，";
+    }
+
+    /** 闭合括号：中文「）」，英文 ")"。 */
+    public static String rparen() {
+        return isEnglish() ? ")" : "）";
+    }
 }

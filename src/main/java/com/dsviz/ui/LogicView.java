@@ -806,6 +806,30 @@ public final class LogicView extends Pane {
                 g.setStroke(GRID_LINE);
                 g.setLineWidth(1);
                 g.strokeRect(x, y, cw, ch);
+                // TASK-0021 §三-2：GRID 单元格进命中表（B3 已给 TREE/LIST/BARS 做过），
+                // 并画出选中（红粗框）/ 被内存联动高亮（蓝框）
+                hitRects.put(nd.id(), new double[]{x, y, cw, ch});
+                boolean selCell = nd.id().equals(selectedId);
+                // 单元格是"一格一个地址"：只认精确命中（用范围会把整块全点亮）
+                boolean linkedCell = highlightAddr != 0 && nd.addr() == highlightAddr;
+                if (linkedCell || selCell) {
+                    g.setFill(linkedCell ? Color.web("#E8F0FE") : Color.web("#FFE4E9"));
+                    g.fillRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
+                }
+                if (linkedCell) {
+                    g.setStroke(Color.web("#1A4AA8"));
+                    g.setLineWidth(2.4);
+                    g.strokeRect(x + 1, y + 1, cw - 2, ch - 2);
+                    g.setStroke(GRID_LINE);
+                    g.setLineWidth(1);
+                }
+                if (selCell) {
+                    g.setStroke(Color.web("#D92B4B"));
+                    g.setLineWidth(3.0);
+                    g.strokeRect(x - 1.5, y - 1.5, cw + 3, ch + 3);
+                    g.setStroke(GRID_LINE);
+                    g.setLineWidth(1);
+                }
                 g.setFill(TEXT);
                 g.setFont(F_MAIN);
                 g.setTextAlign(TextAlignment.CENTER);

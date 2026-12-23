@@ -377,23 +377,43 @@ public class MainApp extends javafx.application.Application {
                         logicView.select(currentEvent.logic().nodes().get(0));
                     }
                 });
-                case "select-addr" -> waitForFramesThen(() -> {
+                case "select-addr" -> waitForFramesThen(() -> javafx.application.Platform.runLater(() -> {
                     int a = 0;
                     if (currentEvent != null) {
-                        for (Event.BlockView b : currentEvent.blocks()) {
-                            if (a == 0) {
-                                a = b.addr();
+                        // 优先取"逻辑结点真有 addr 落在里面"的块（取证用：这样才看得出联动）
+                        if (currentEvent.logic() != null) {
+                            for (Event.Node nd : currentEvent.logic().nodes()) {
+                                if (a != 0) {
+                                    break;
+                                }
+                                if (nd.addr() == 0) {
+                                    continue;
+                                }
+                                for (Event.BlockView b : currentEvent.blocks()) {
+                                    if (nd.addr() >= b.addr() && nd.addr() < b.addr() + b.size()) {
+                                        a = nd.addr();
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (a == 0) {
+                            for (Event.BlockView b : currentEvent.blocks()) {
+                                if (a == 0) {
+                                    a = b.addr();
+                                }
                             }
                         }
                     }
                     if (a != 0) {
                         memView.setHighlight(a, blockLenAt(a));
+                        logicView.setHighlightAddr(a, blockLenAt(a));
                         if (sidePanel != null) {
                             sidePanel.selectDetail();
                             sidePanel.detail().showBlock(blockAt(a), a, nodesAt(a, blockLenAt(a)));
                         }
                     }
-                });
+                }));
                 case "save-layout" -> javafx.application.Platform.runLater(() -> {
                     javafx.application.Platform.runLater(() -> {
                         layoutStore.save(snapshotLayout());

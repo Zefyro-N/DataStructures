@@ -792,7 +792,8 @@ public final class LogicBuilder {
         }
         marks.add(new Event.Mark(rootId, "T", "top"));
         return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
-                "逻辑结构：" + T(Term.BINARY_TREE_INDEXED) + "：lchild/rchild 存的是下标，0 表示空）");
+                "逻辑结构：" + T(Term.BINARY_TREE_INDEXED) + Terms.colon()
+                        + "lchild/rchild 存的是下标，0 表示空" + Terms.rparen());
     }
 
     private String walkIndex(CType.Struct st, int base, int es, int count, int idx,
@@ -1925,7 +1926,8 @@ public final class LogicBuilder {
                     "[" + i + "]", "normal", slotAddr));
         }
         return new Event.Logic(vertical ? Event.Layout.VLIST : Event.Layout.LIST, nodes, List.of(), marks,
-                "逻辑结构：" + T(Term.SEQUENTIAL_LIST) + "，" + n + " / " + arr.len + "）");
+                "逻辑结构：" + T(Term.SEQUENTIAL_LIST) + Terms.comma()
+                        + n + " / " + arr.len + Terms.rparen());
     }
 
     // ============================ 兜底 ============================
