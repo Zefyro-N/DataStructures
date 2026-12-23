@@ -588,3 +588,19 @@ Owner 实际使用后判定"用不到" ⇒ 连根拔除（不是隐藏、不是�
 `SettingsStore` 的 `aiCheck/aiExplain` 字段。
 **保留**：三档判定（`InputVerdict` + `CodeSniffer`，纯本地静态分析）、Jackson（`LaunchConfig` 解析示例 json）、
 `Event` 契约、四视图、详情/日志 Tab。旧 `settings.json` 里的未知字段由 Jackson 默认忽略，不影响启动。
+
+---
+
+## 27. 数据结构类型名称的中/英切换（TASK-0020）
+
+**范围刻意收窄**（Owner 裁决）：只翻"类型名"，不引 `I18n`/资源包/全量文案替换。
+
+- `core/runtime/Terms.java`：14 条术语（`zh` / `en`）+ 当前语言（默认 `zh`）；
+  每条的 `zh` 就是原 caption 里的原样字符串 ⇒ **中文模式一字不差**（既有断言仍绿）。
+- `LogicBuilder` 的 11 处 caption 用 `Terms.t(...)` 拼类型名；括号解释、数量词、
+  `note`、报错、三档判定文案**不受影响**。
+- 开关：`settings.json` 的 `termLang`（`zh`/`en`，缺省 `zh`，不认识的值按 `zh`）；
+  设置页「常规」→「数据结构名称」下拉。**下一次运行**生效（不重启、不重建界面）。
+- 两处"术语与说明共用一个左括号"的 caption（下标型二叉树、顺序存储线性表）：
+  中英都只替到说明词为止（`二叉树（数组下标表示` ↔ `Binary tree (array-indexed`），
+  其余文字原样保留 —— 这是"只换类型名"规则的直接结果。

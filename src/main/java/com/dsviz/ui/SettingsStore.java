@@ -22,11 +22,20 @@ public final class SettingsStore {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 设置快照（AI 相关字段已随 TASK-0018 移除；旧文件里多余字段会被自动忽略）。 */
-    public record Settings(boolean restoreSample, double fontSize) {
+    /**
+     * 设置快照。
+     *
+     * @param termLang 数据结构类型名称的显示语言："zh"（默认）或 "en"（TASK-0020）。
+     *                 旧文件里缺这个字段 ⇒ 走默认 zh；多余的未知字段自动忽略。
+     */
+    public record Settings(boolean restoreSample, double fontSize, String termLang) {
+
+        public Settings(boolean restoreSample, double fontSize) {
+            this(restoreSample, fontSize, "zh");
+        }
 
         public static Settings defaults() {
-            return new Settings(false, 13.0);
+            return new Settings(false, 13.0, "zh");
         }
     }
 
@@ -58,7 +67,9 @@ public final class SettingsStore {
                     n.path("restoreSample").isBoolean() ? n.path("restoreSample").asBoolean()
                             : def.restoreSample(),
                     n.path("fontSize").isNumber() ? n.path("fontSize").asDouble()
-                            : def.fontSize());
+                            : def.fontSize(),
+                    n.path("termLang").isTextual() && "en".equalsIgnoreCase(n.path("termLang").asText())
+                            ? "en" : "zh");
         } catch (Exception e) {
             System.err.println("[settings] 读取失败，回落默认值：" + e);
             return def;
@@ -71,6 +82,7 @@ public final class SettingsStore {
             ObjectNode n = MAPPER.createObjectNode();
             n.put("restoreSample", s.restoreSample());
             n.put("fontSize", s.fontSize());
+            n.put("termLang", "en".equalsIgnoreCase(s.termLang()) ? "en" : "zh");
             // 明确不写 apiKey：从字段层面就不存在
             Files.writeString(file, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(n),
                     StandardCharsets.UTF_8);

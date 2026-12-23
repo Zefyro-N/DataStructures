@@ -1463,6 +1463,8 @@ public class MainApp extends javafx.application.Application {
 
     /** 设置里能立即生效的项（字号、恢复示例；其余下次启动生效）。 */
     private void applySettings() {
+        // 数据结构类型名称的语言（TASK-0020）：下一次运行生成 caption 时生效
+        com.dsviz.core.runtime.Terms.setLang(settings.termLang());
         if (editor != null && editor.codeArea() != null) {
             editor.codeArea().setStyle("-fx-font-size: " + settings.fontSize() + "px;");
         }

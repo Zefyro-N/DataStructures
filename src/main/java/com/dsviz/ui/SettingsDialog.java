@@ -69,11 +69,16 @@ public final class SettingsDialog {
         lang.getItems().addAll("中文");
         lang.setValue("中文");
         lang.setDisable(true);
+        // TASK-0020：只切"数据结构类型名称"（其余界面文案仍中文）
+        ComboBox<String> termLang = new ComboBox<>();
+        termLang.getItems().addAll("中文", "English");
+        termLang.setValue("en".equalsIgnoreCase(current.termLang()) ? "English" : "中文");
 
         GridPane general = grid();
         add(general, 0, "启动", restoreSample);
         add(general, 1, "编辑器字号", new HBox(8, font, fontVal));
         add(general, 2, "语言", lang);
+        add(general, 3, "数据结构名称", termLang);
         tabs.getTabs().add(new Tab("常规", pad(general)));
 
         // ---------- 工作区布局 ----------
@@ -122,7 +127,8 @@ public final class SettingsDialog {
         final SettingsStore.Settings[] result = {null};
         ok.setOnAction(e -> {
             result[0] = new SettingsStore.Settings(restoreSample.isSelected(),
-                    Math.round(font.getValue()));
+                    Math.round(font.getValue()),
+                    "English".equals(termLang.getValue()) ? "en" : "zh");
             stage.close();
         });
         cancel.setOnAction(e -> stage.close());

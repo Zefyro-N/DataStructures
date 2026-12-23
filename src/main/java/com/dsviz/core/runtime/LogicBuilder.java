@@ -4,6 +4,7 @@
  */
 package com.dsviz.core.runtime;
 
+import com.dsviz.core.runtime.Terms.Term;
 import com.dsviz.core.event.Event;
 import com.dsviz.core.type.CType;
 import com.dsviz.core.type.FieldInfo;
@@ -35,6 +36,11 @@ import java.util.function.Function;
  * </ol>
  */
 public final class LogicBuilder {
+
+    /** 术语取值（TASK-0020：按当前"数据结构名称语言"设置返回中文或 English）。 */
+    private static String T(Terms.Term t) {
+        return Terms.t(t);
+    }
 
     private static final int MAX_NODES = 64;
     /** 条形图最多画多少根柱子（超过只画前面这些，caption 注明总长）。 */
@@ -502,7 +508,7 @@ public final class LogicBuilder {
             marks.add(new Event.Mark(firstId, headName(head), "top"));
         }
         return new Event.Logic(Event.Layout.LIST, nodes, edges, marks,
-                "逻辑结构：链表（逻辑相邻、物理不必相邻）");
+                "逻辑结构：" + T(Term.LINKED_LIST) + "（逻辑相邻、物理不必相邻）");
     }
 
     private String headName(LValue lv) {
@@ -566,7 +572,7 @@ public final class LogicBuilder {
         highlight(nodes, cand.hiAddr);
         marks.add(new Event.Mark(rootId, "T", "top"));
         return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
-                "逻辑结构：二叉树（lchild / rchild 是父子关系的唯一来源）");
+                "逻辑结构：" + T(Term.BINARY_TREE) + "（lchild / rchild 是父子关系的唯一来源）");
     }
 
     /** 一个"树根候选"：结构体类型 + 根地址 + 当前帧指针地址（高亮用，0 = 无）。 */
@@ -786,7 +792,7 @@ public final class LogicBuilder {
         }
         marks.add(new Event.Mark(rootId, "T", "top"));
         return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
-                "逻辑结构：二叉树（数组下标表示：lchild/rchild 存的是下标，0 表示空）");
+                "逻辑结构：" + T(Term.BINARY_TREE_INDEXED) + "：lchild/rchild 存的是下标，0 表示空）");
     }
 
     private String walkIndex(CType.Struct st, int base, int es, int count, int idx,
@@ -954,7 +960,7 @@ public final class LogicBuilder {
                 ? "a[0.." + (n - 1) + "]（共 n=" + total + "，显示前 " + n + "）"
                 : "a[0.." + (n - 1) + "]";
         return new Event.Logic(Event.Layout.BARS, nodes, List.of(), marks,
-                "条形图 " + span + "　灰=未处理 黄=比较中 红=本帧写入 绿=已在最终位置");
+                T(Term.BARS) + " " + span + "　灰=未处理 黄=比较中 红=本帧写入 绿=已在最终位置");
     }
 
     /** 找一维整型数组变量：优先启动配置指定的名字，其次“本帧写过”的那个，最后取最长的一个。 */
@@ -1079,7 +1085,7 @@ public final class LogicBuilder {
         marks.add(new Event.Mark("hdr1", "j", "col"));
         marks.add(new Event.Mark("hdr2", "e", "col"));
         return new Event.Logic(Event.Layout.GRID, nodes, List.of(), marks,
-                "三元组表 " + cols[0] + " / " + cols[1] + " / " + cols[2]
+                T(Term.TRIPLE_TABLE) + " " + cols[0] + " / " + cols[1] + " / " + cols[2]
                         + "（共 " + tu + " 个非零元，行号 = 第几个非零元）");
     }
 
@@ -1175,7 +1181,7 @@ public final class LogicBuilder {
             }
         }
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
-                "逻辑结构：图（" + (directed ? "有向" : "无向") + "，" + n + " 个顶点，"
+                "逻辑结构：" + T(Term.GRAPH) + "（" + (directed ? T(Term.DIRECTED) : T(Term.UNDIRECTED)) + "，" + n + " 个顶点，"
                         + edges.size() + " 条边）");
     }
 
@@ -1481,7 +1487,7 @@ public final class LogicBuilder {
             }
         }
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
-                "逻辑结构：图的邻接表（" + (directed ? "有向" : "无向") + "，" + n + " 个顶点，"
+                "逻辑结构：" + T(Term.GRAPH_ADJLIST) + "（" + (directed ? T(Term.DIRECTED) : T(Term.UNDIRECTED)) + "，" + n + " 个顶点，"
                         + edges.size() + " 条边）");
     }
 
@@ -1579,7 +1585,7 @@ public final class LogicBuilder {
         }
         boolean directed = directedOverride != null && directedOverride;
         return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
-                "逻辑结构：图（" + (directed ? "有向" : "无向") + "，边集数组，" + n + " 个顶点，"
+                "逻辑结构：" + T(Term.GRAPH) + "（" + (directed ? T(Term.DIRECTED) : T(Term.UNDIRECTED)) + "，" + T(Term.EDGE_ARRAY) + "，" + n + " 个顶点，"
                         + edges.size() + " 条边）");
     }
 
@@ -1642,8 +1648,8 @@ public final class LogicBuilder {
             // 之后一律按表格显示；还没观察到时先按邻接矩阵出图。只允许切一次，不回切。
             if (distanceLock[0] || distanceMatrixEvidence(base, n, stride)) {
                 distanceLock[0] = true;
-                return grid(lv, "逻辑结构：矩阵表格（" + e.getKey() + "[" + n + "][" + n
-                        + "]：数值随执行逐轮变化，判定为距离矩阵，不是邻接矩阵）");
+                return grid(lv, "逻辑结构：" + T(Term.MATRIX_TABLE) + "（" + e.getKey() + "[" + n + "][" + n
+                        + "]：数值随执行逐轮变化，判定为" + T(Term.DISTANCE_MATRIX) + "，不是邻接矩阵）");
             }
             int sentinel = sentinelValue(g, n);
             boolean symmetric = true;
@@ -1697,7 +1703,7 @@ public final class LogicBuilder {
             }
             String note = sentinel != 0 ? "，已忽略哨兵值 " + sentinel : "";
             return new Event.Logic(Event.Layout.GRAPH, nodes, edges, List.of(),
-                    "逻辑结构：图（" + (directed ? "有向" : "无向") + "，裸邻接矩阵 "
+                    "逻辑结构：" + T(Term.GRAPH) + "（" + (directed ? T(Term.DIRECTED) : T(Term.UNDIRECTED)) + "，裸邻接矩阵 "
                             + e.getKey() + "[" + n + "][" + n + "]，" + edges.size()
                             + " 条边" + note + "）");
         }
@@ -1880,7 +1886,7 @@ public final class LogicBuilder {
         }
         return new Event.Logic(Event.Layout.GRID, nodes, List.of(), marks,
                 captionOverride != null ? captionOverride
-                        : "逻辑结构：二维数组 " + (nameOf(lv) == null ? "" : nameOf(lv) + " ")
+                        : "逻辑结构：" + T(Term.ARRAY_2D) + " " + (nameOf(lv) == null ? "" : nameOf(lv) + " ")
                                 + "[" + rows + "][" + cols + "]（内存里是行主序的一维连续空间）");
     }
 
@@ -1919,7 +1925,7 @@ public final class LogicBuilder {
                     "[" + i + "]", "normal", slotAddr));
         }
         return new Event.Logic(vertical ? Event.Layout.VLIST : Event.Layout.LIST, nodes, List.of(), marks,
-                "逻辑结构：线性表（顺序存储，" + n + " / " + arr.len + "）");
+                "逻辑结构：" + T(Term.SEQUENTIAL_LIST) + "，" + n + " / " + arr.len + "）");
     }
 
     // ============================ 兜底 ============================

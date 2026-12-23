@@ -222,9 +222,30 @@ DataStructures/
 | 快捷键 | `Ctrl+B` 折叠/展开代码栏、`Ctrl+J` 展开/紧凑/折叠底栏 |
 | 状态栏 | 右侧常显 `中央 972 · 左栏展开 · 底部紧凑` |
 
-### 8.3 设置页与持久化
+### 8.3 数据结构名称（中文 / English）
 
-- 设置页三类：**常规 / 工作区布局 / 关于与帮助**（没有演示设置，也没有 AI 分类）。
+设置页「常规」→ **数据结构名称**：`中文`（默认）/ `English`。**只切"类型名"**——
+括号里的解释、顶点数/边数、`note`、报错、三档判定文案**都保持中文**（不是双语界面）。
+
+| 中文（默认，与以前一字不差） | English |
+|---|---|
+| 链表 | Linked list |
+| 二叉树 | Binary tree |
+| 二叉树（数组下标表示 | Binary tree (array-indexed |
+| 线性表（顺序存储 | Linear list (sequential storage |
+| 条形图 | Bar chart |
+| 三元组表 | Triple table (sparse matrix) |
+| 图 / 图的邻接表 / 边集数组 | Graph / Graph (adjacency list) / edge list |
+| 矩阵表格 / 距离矩阵 | Matrix table / Distance matrix |
+| 二维数组 | 2-D array |
+| 有向 / 无向 | directed / undirected |
+
+存 `settings.json` 的 `termLang`（`zh`/`en`，旧配置缺字段 ⇒ `zh`）；
+**改完下一次点「运行」生效**（已生成的帧不变）。
+
+### 8.4 设置页与持久化
+
+- 设置页三类：**常规**（含"数据结构名称：中文/English"）/ **工作区布局** / **关于与帮助**（没有演示设置，也没有 AI 分类）。
 - `%APPDATA%\StructView\layout.json`（几何）与 `settings.json`（常规）**分开存**；
   旧文件里残留的未知字段会被忽略，不影响启动。
 - 文件损坏/缺失 → **静默回落默认布局**，绝不因此打不开。
