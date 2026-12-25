@@ -146,6 +146,7 @@ Compress-Archive dist\StructView\* dist\StructView-portable-0.1.0-win64.zip
 | `--perf` | 逐帧渲染耗时写 `target/perf.txt` |
 | `--freeze-probe` | 死循环时 UI 不冻结的界面级验证 |
 | `--abort-probe` | 等输入时点中止的界面级验证 |
+| `--rerun-probe` | 等输入时再点运行 / 切示例的界面级验证（写 `target/rerun.txt`） |
 | `--view=LAYOUT[:root]` | 强制视图布局 / 根变量 |
 | `--interactive` | 强制交互输入（不消费预填数据） |
 | `--manual-input` | 等价于勾上 `⚙ 诊断 → 手动输入（忽略示例预填）` |

@@ -305,6 +305,9 @@ public class MainApp extends javafx.application.Application {
                 if (a.equals("--abort-probe")) {
                     javafx.application.Platform.runLater(this::runAbortProbe);
                 }
+                if (a.equals("--rerun-probe")) {
+                    javafx.application.Platform.runLater(this::runRerunProbe);
+                }
             }
         });
     }
@@ -1473,6 +1476,62 @@ public class MainApp extends javafx.application.Application {
                 Thread.currentThread().interrupt();
             }
         }, "dsviz-abort-probe").start();
+    }
+
+    /**
+     * {@code --rerun-probe}：等输入期间再点「运行」、再切示例（TASK-0023 §五-6）。
+     *
+     * <p>写 {@code target/rerun.txt}：旧引擎线程是否退出（只剩 1 条等待中的新线程）、
+     * 状态/输入条有没有被旧回调错乱、切示例后能否正常跑完。
+     */
+    private void runRerunProbe() {
+        StringBuilder log = new StringBuilder();
+        new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+                javafx.application.Platform.runLater(() -> {
+                    log.append("waiting1_inputBarVisible=").append(inputBar.isVisible()).append('\n');
+                    log.append("waiting1_status=").append(status.getText()).append('\n');
+                    log.append("waiting1_engineThreads=").append(engineThreads()).append('\n');
+                    run();                              // 与点「运行」同一条路径
+                });
+                Thread.sleep(1500);
+                javafx.application.Platform.runLater(() -> {
+                    log.append("afterRerun_status=").append(status.getText()).append('\n');
+                    log.append("afterRerun_inputBarVisible=").append(inputBar.isVisible()).append('\n');
+                    log.append("afterRerun_engineThreads=").append(engineThreads()).append('\n');
+                    if (sampleBox != null && SAMPLES.contains("seqlist-insert")) {
+                        sampleBox.setValue("seqlist-insert");   // 与下拉切示例同一条路径
+                    }
+                });
+                Thread.sleep(2200);
+                javafx.application.Platform.runLater(() -> {
+                    log.append("afterSwitch_status=").append(status.getText()).append('\n');
+                    log.append("afterSwitch_inputBarVisible=").append(inputBar.isVisible()).append('\n');
+                    log.append("afterSwitch_engineThreads=").append(engineThreads()).append('\n');
+                    try {
+                        Files.writeString(Path.of("target", "rerun.txt"), log.toString());
+                    } catch (IOException ignore) {
+                        // 写不出来就算了
+                    }
+                    javafx.application.Platform.exit();
+                    System.exit(0);
+                });
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }, "dsviz-rerun-probe").start();
+    }
+
+    /** 当前还活着的引擎线程数（诊断用）。 */
+    private static int engineThreads() {
+        int n = 0;
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (t.isAlive() && "dsviz-engine".equals(t.getName())) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /**
