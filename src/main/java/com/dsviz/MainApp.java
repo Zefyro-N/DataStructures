@@ -371,6 +371,11 @@ public class MainApp extends javafx.application.Application {
                 case "bottom-collapsed" -> javafx.application.Platform.runLater(
                         () -> applyBottomState(BottomState.COLLAPSED));
                 case "settings" -> javafx.application.Platform.runLater(this::openSettings);
+                case "open-samples" -> javafx.application.Platform.runLater(() -> {
+                    if (sampleBox != null) {
+                        sampleBox.show();
+                    }
+                });
                 case "select-node" -> waitForFramesThen(() -> {
                     if (currentEvent != null && currentEvent.logic() != null
                             && !currentEvent.logic().nodes().isEmpty()) {
@@ -513,7 +518,20 @@ public class MainApp extends javafx.application.Application {
      */
     private Region buildToolbar() {
         sampleBox = new ComboBox<>(javafx.collections.FXCollections.observableArrayList(SAMPLES));
-        sampleBox.setPrefWidth(180);
+        // 显示中文标题，值仍是 slug（TASK-0022：只改显示，机制不变）
+        sampleBox.setConverter(new javafx.util.StringConverter<>() {
+            @Override
+            public String toString(String id) {
+                return id == null ? "" : com.dsviz.ui.SampleCatalog.titleOf(id);
+            }
+
+            @Override
+            public String fromString(String title) {
+                return com.dsviz.ui.SampleCatalog.idOfTitle(title);
+            }
+        });
+        // 加宽到 200：最长标题「裸矩阵 Dijkstra（ch06）」18 字符（TASK-0022 §五-5，已申报）
+        sampleBox.setPrefWidth(200);
         sampleBox.valueProperty().addListener((o, a, b) -> {
             if (b != null) {
                 loadSample(b);
