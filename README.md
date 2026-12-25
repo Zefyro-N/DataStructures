@@ -1,6 +1,6 @@
 # 构序 StructView — 数据结构虚拟实验演示平台
 
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
 ## 1. 一句话
 
@@ -133,7 +133,7 @@ core.lexer / core.parser / core.type / core.check（词法、语法树、类型�
 ## 9. 构建、测试、打包
 
 ```
-mvn -B clean verify                  # 227 个测试（0 失败 / 0 跳过）
+mvn -B clean verify                  # 289 个测试（0 失败 / 0 跳过）
 mvn -B clean package                 # → target\dist\DSViz.jar
 powershell -File .\build-portable.ps1 # → dist\StructView\StructView.exe（约 165 MB，自带 JRE）
 Compress-Archive dist\StructView\* dist\StructView-portable-0.1.0-win64.zip
@@ -173,7 +173,8 @@ Compress-Archive dist\StructView\* dist\StructView-portable-0.1.0-win64.zip
 
 ## 11. 许可
 
-- 本仓库代码：**MIT License**，见 `LICENSE`；版权 `Copyright (c) 2026 Zefyro-N`；作者见 `AUTHORS`。
+- 本仓库代码：**GNU General Public License v3.0**（SPDX：`GPL-3.0-only`），全文见 `LICENSE`；版权 `Copyright (c) 2026 Zefyro-N`；作者见 `AUTHORS`。
+- 你可以自由使用、修改、再分发本软件；但**分发衍生作品时必须以 GPL-3.0 继续开源并保留版权与许可声明**，且本软件不提供任何担保（详见 `LICENSE`）。
 - 第三方（随应用分发，遵循各自许可）：
   - JavaFX（GPL v2 + Classpath Exception）
   - RichTextFX（BSD-2-Clause）
@@ -192,9 +193,10 @@ Compress-Archive dist\StructView\* dist\StructView-portable-0.1.0-win64.zip
 | P6 | 裸邻接矩阵出图、`ctype.h`、部分初始化 |
 | 推理修复 | 下标型二叉树（哈夫曼）出图、堆上结构体数组展开、距离矩阵整段判定、假可视化断言、树根选择 |
 | UI 三批 | 三列骨架 + 底部三态（B1）→ 右侧详情/日志 + 设置页 + 布局持久化（B2）→ `Node.addr` 逻辑↔内存联动（B3） |
-| 收尾 | 产品定名「构序 / StructView」与图标；清理非教学类附加模块；数据结构名称中/英切换；`LICENSE` 改回 MIT 并重写本 README |
+| 收尾 | 产品定名「构序 / StructView」与图标；清理非教学类附加模块；数据结构名称中/英切换；`LICENSE` 调整为 MIT（后改为 GPL-3.0-only，见末行）并重写本 README |
 | 交互输入修通 | `scanf` 格式空白语义、`sprintf`、「手动输入（忽略示例预填）」开关、粘贴不再沿用旧示例预填、每次等待都弹输入条、等输入不计入 3 s 超时上限、示例下拉显示中文名 |
 | 线索树与引导 | 线索树按结构选真根（全局游标 `pre` 不再抢根）、孤立结点不重叠（`treeLayout` 纯函数）、线索虚线可见（`thread` 边）、不支持输入函数（`gets/fgets/sscanf/getline/getch/scanf %[...]`）给准确原因 + 可照抄改法 |
 | limits 与 exit | 支持 `#include <limits.h>` + 预置 `INT_MAX/INT_MIN/UINT_MAX`（32 位）；支持 `exit(status)`（立即正常结束整个程序，非错误） |
 | UTF-8 与录制预算 | 非 ASCII 字符串字面量按 UTF-8 字节（`%s` 解码输出、`strlen/sizeof/strcmp/scanf %s` 按字节）；录制上限 64 MB 改为按实际新增内容计（跨帧共享相同内存块快照）——哈夫曼 9 组用例 5149 帧不再被截断，且截断时 `RunResult.stdout` 仍完整 |
 | 视图可读性 | 内存区降噪（默认不画跨块指针线，选中才画相关的；全局变量折叠；有结构体块时原始字节折叠；胶囊不重叠）；结构体数组 `表格 | 卡片` 切换（字段级读写高亮：写红/读黄）；帧间 diff 金圈（新结点/新边/改值格）；树根标记正名（`T` / `HT[7]` / `a`） |
+| 许可变更 | 项目许可由 MIT 改为 **GPL-3.0-only**：`LICENSE` 换为 GPLv3 全文；全部源文件 SPDX 头同步（`SPDX-License-Identifier: GPL-3.0-only`）；README 徽章与许可节同步 |

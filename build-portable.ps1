@@ -1,5 +1,5 @@
 ﻿# SPDX-FileCopyrightText: 2026 Zefyro-N
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 #
 # 打包 Windows 便携版（app-image，自带 JRE，目标机无需安装 JDK）。
 #
