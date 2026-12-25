@@ -285,10 +285,12 @@ class ViewRootAndMatrixVerdictTest {
                     continue;
                 }
                 int n = e.logic().nodes().size();
-                int ed = e.logic().edges().size();
+                // TASK-0024：thread 边是线索虚线，不算树结构边；结构边仍须 = 结点数-1
+                long ed = e.logic().edges().stream()
+                        .filter(x -> x.kind().equals("lchild") || x.kind().equals("rchild")).count();
                 assertTrue(n >= 1, name + " 出现了 0 结点的树");
                 if (n >= 2) {
-                    assertEquals(n - 1, ed, name + " 第 " + e.seq() + " 帧：树边数 ≠ 结点数-1");
+                    assertEquals(n - 1, ed, name + " 第 " + e.seq() + " 帧：结构边数 ≠ 结点数-1");
                 }
             }
         }

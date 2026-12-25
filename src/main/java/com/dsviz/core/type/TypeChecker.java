@@ -79,7 +79,9 @@ public final class TypeChecker {
      */
     private static final Set<String> BANNED = Set.of(
             "system", "fopen", "fclose", "fread", "fwrite", "fprintf", "fscanf", "exit",
-            "gets", "puts", "exec", "fork", "remove", "rename", "getch");
+            "puts", "exec", "fork", "remove", "rename");
+    // 输入类不支持的函数（gets / fgets / sscanf / getline / getch / getche）由
+    // CodeSniffer.ADAPT_INPUT_FN 给出准确原因 + 改法（TASK-0024：不在这里泛化成"文件 IO"）
 
     private final Map<String, Ast.FuncDecl> funcs = new LinkedHashMap<>();
     private final List<Ast.VarDecl> globals = new ArrayList<>();

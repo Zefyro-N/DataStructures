@@ -9,7 +9,9 @@ import com.dsviz.core.event.Event;
 import com.dsviz.core.type.CType;
 import com.dsviz.core.type.FieldInfo;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -579,19 +581,83 @@ public final class LogicBuilder {
     private record Cand(CType.Struct st, int addr, int hiAddr, String name) {
     }
 
-    /** 根选择：配置 root > 最外层帧（且值非空）> 当前帧。 */
+    /** 名字像"树根"的变量只在多个真根时作加分（不得只靠名字）。 */
+    private static final Set<String> ROOT_LIKE_NAMES = Set.of(
+            "t", "root", "bt", "tree", "bitree", "btree", "bithrtree", "thrtree", "rt");
+
+    /**
+     * 根选择（TASK-0024 §二-1）：<b>view.root → 结构判定的真根 → 原优先序回退</b>。
+     *
+     * <p>真根 = 「全树没有任何孩子指针（lchild/ltag≠1、rchild/rtag≠1）指向它」的结点。
+     * 线索化后全局游标 {@code pre} 指向中序最后一个结点（C），它被线索指到但不是根；
+     * 按结构排除被孩子指向的候选，真正的根 {@code T}（A）才选得出来。
+     *
+     * <p>回退（候选为空 / 树还没建 / 成环或森林没有真根）：沿用旧规则
+     * 「最外层帧优先 → 当前帧」，不抛异常。
+     */
     private Cand pickTreeCand(LValue currentLv) {
         String preferred = rootHint;
-        Cand outer = candOf(outerRoots, preferred);
-        Cand cur = candOf(vars, preferred);
-        if (outer == null && cur == null) {
-            // 退路：调用方给的 LValue（可能是 root 指定的那个）
+        // ① view.root（启动配置）始终最高优先
+        if (preferred != null) {
+            LValue lv = outerRoots.get(preferred);
+            if (lv == null) {
+                lv = vars.get(preferred);
+            }
+            if (lv != null) {
+                Cand pc = toCand(lv, preferred);
+                if (pc != null) {
+                    if (pc.addr() != 0) {
+                        return new Cand(pc.st(), pc.addr(), curHi(), preferred);
+                    }
+                    // 配置指定的根当前为 NULL：树还没建，交给调用方判 NONE
+                    return new Cand(pc.st(), 0, 0, pc.name());
+                }
+            }
+        }
+        // 候选按原优先序收集：最外层帧在前、当前帧在后（顺序只在"多个真根"时做平分）
+        List<Cand> cands = new ArrayList<>();
+        collectCands(outerRoots, cands);
+        collectCands(vars, cands);
+        if (cands.isEmpty()) {
             if (currentLv != null) {
                 CType.Struct st = asStructDeep(currentLv.type());
                 if (st != null) {
                     return new Cand(st, baseOf(currentLv), 0, nameOf(currentLv));
                 }
             }
+            return null;
+        }
+        // ② 结构判真根：没有任何"真孩子指针"指向它
+        Set<Integer> hasParent = new HashSet<>();
+        for (Cand c : cands) {
+            if (c.addr() != 0) {
+                collectChildTargets(c.st(), c.addr(), hasParent);
+            }
+        }
+        List<Cand> roots = new ArrayList<>();
+        for (Cand c : cands) {
+            if (c.addr() != 0 && !hasParent.contains(c.addr())) {
+                roots.add(c);
+            }
+        }
+        int curHi = curHi();
+        if (!roots.isEmpty()) {
+            Cand pick = null;
+            for (Cand c : roots) {
+                if (isRootLikeName(c.name())) {
+                    pick = c;
+                    break;
+                }
+            }
+            if (pick == null) {
+                pick = roots.get(0);
+            }
+            return new Cand(pick.st(), pick.addr(), curHi, pick.name());
+        }
+        // ③ 回退：空树 / 成环 / 森林没有真根 → 原来的 outer → 当前帧
+        Cand outer = firstCand(outerRoots);
+        Cand cur = firstCand(vars);
+        if (outer == null && cur == null) {
             return null;
         }
         int curAddr = cur == null ? 0 : cur.addr();
@@ -601,25 +667,34 @@ public final class LogicBuilder {
         if (cur != null && cur.addr() != 0) {
             return new Cand(cur.st(), cur.addr(), curAddr, cur.name());
         }
-        // 两边都为空：结构还没创建（bst-create 第 1–6 帧），交给调用方判 NONE
         Cand base = outer != null ? outer : cur;
         return new Cand(base.st(), 0, 0, base.name());
     }
 
-    /** 在一组变量里找"树根候选"：优先同名，其次任何带 lchild/rchild 的结构体。 */
-    private Cand candOf(Map<String, LValue> map, String preferred) {
-        if (map == null || map.isEmpty()) {
-            return null;
-        }
-        if (preferred != null) {
-            LValue lv = map.get(preferred);
-            Cand c = toCand(lv);
-            if (c != null) {
-                return c;
-            }
+    /** 当前帧里第一个候选的值（highlight 的"当前帧指针"口径，与旧实现一致）。 */
+    private int curHi() {
+        Cand c = firstCand(vars);
+        return c == null ? 0 : c.addr();
+    }
+
+    private void collectCands(Map<String, LValue> map, List<Cand> out) {
+        if (map == null) {
+            return;
         }
         for (Map.Entry<String, LValue> e : map.entrySet()) {
-            Cand c = toCand(e.getValue());
+            Cand c = toCand(e.getValue(), e.getKey());
+            if (c != null) {
+                out.add(c);
+            }
+        }
+    }
+
+    private Cand firstCand(Map<String, LValue> map) {
+        if (map == null) {
+            return null;
+        }
+        for (Map.Entry<String, LValue> e : map.entrySet()) {
+            Cand c = toCand(e.getValue(), e.getKey());
             if (c != null) {
                 return c;
             }
@@ -627,7 +702,44 @@ public final class LogicBuilder {
         return null;
     }
 
-    private Cand toCand(LValue lv) {
+    /**
+     * 从候选树出发沿"真孩子"走一遍，记录被当作孩子指向的地址（被指向的都不是根）。
+     * 线索（ltag/rtag=1）不算孩子；无 ltag/rtag 字段的普通二叉树按"所有指针都是孩子"。
+     */
+    private void collectChildTargets(CType.Struct st, int root, Set<Integer> hasParent) {
+        int lOff = aliasOffset(st, "lchild");
+        int rOff = aliasOffset(st, "rchild");
+        if (lOff < 0 || rOff < 0) {
+            return;
+        }
+        int ltagOff = fieldOffset(st, "ltag");
+        int rtagOff = fieldOffset(st, "rtag");
+        Set<Integer> seen = new HashSet<>();
+        ArrayDeque<Integer> stack = new ArrayDeque<>();
+        stack.push(root);
+        while (!stack.isEmpty() && seen.size() < MAX_NODES * 4) {
+            int a = stack.pop();
+            if (a == 0 || !seen.add(a)) {
+                continue;
+            }
+            int l = mem.readInt(a + lOff);
+            if (l != 0 && !(ltagOff >= 0 && mem.readInt(a + ltagOff) == 1)) {
+                hasParent.add(l);
+                stack.push(l);
+            }
+            int r = mem.readInt(a + rOff);
+            if (r != 0 && !(rtagOff >= 0 && mem.readInt(a + rtagOff) == 1)) {
+                hasParent.add(r);
+                stack.push(r);
+            }
+        }
+    }
+
+    private static boolean isRootLikeName(String name) {
+        return name != null && ROOT_LIKE_NAMES.contains(name.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private Cand toCand(LValue lv, String name) {
         if (lv == null) {
             return null;
         }
@@ -640,7 +752,7 @@ public final class LogicBuilder {
         if (lo < 0 || ro < 0) {
             return null;
         }
-        return new Cand(st, baseOf(lv), 0, nameOf(lv));
+        return new Cand(st, baseOf(lv), 0, name != null ? name : nameOf(lv));
     }
 
     /** 把"当前帧指针指向的结点"标成 active（遍历时能看见指针走到哪）。 */
@@ -864,20 +976,41 @@ public final class LogicBuilder {
         if (lOff >= 0) {
             int la = mem.readInt(addr + lOff);
             boolean lThread = ltagOff >= 0 && mem.readInt(addr + ltagOff) == 1;
-            String lid = walkTree(st, la, nodes, edges, ptrs, depth + 1);
-            if (lid != null) {
-                edges.add(new Event.Edge(id, lid, lThread ? "thread" : "lchild", ""));
+            if (lThread) {
+                // 线索（TASK-0024 §二-3）：指向的结点可能已访问（甚至祖先）——照样补一条 thread 边，
+                // 视图画虚线；不参与递归/父子结构（根本不进 children）
+                addThreadEdge(id, la, edges);
+            } else {
+                String lid = walkTree(st, la, nodes, edges, ptrs, depth + 1);
+                if (lid != null) {
+                    edges.add(new Event.Edge(id, lid, "lchild", ""));
+                }
             }
         }
         if (rOff >= 0) {
             int ra = mem.readInt(addr + rOff);
             boolean rThread = rtagOff >= 0 && mem.readInt(addr + rtagOff) == 1;
-            String rid = walkTree(st, ra, nodes, edges, ptrs, depth + 1);
-            if (rid != null) {
-                edges.add(new Event.Edge(id, rid, rThread ? "thread" : "rchild", ""));
+            if (rThread) {
+                addThreadEdge(id, ra, edges);
+            } else {
+                String rid = walkTree(st, ra, nodes, edges, ptrs, depth + 1);
+                if (rid != null) {
+                    edges.add(new Event.Edge(id, rid, "rchild", ""));
+                }
             }
         }
         return id;
+    }
+
+    /** 线索边：目标地址有对应结点才画（NULL 线索 0 不画）。 */
+    private void addThreadEdge(String fromId, int targetAddr, List<Event.Edge> edges) {
+        if (targetAddr == 0) {
+            return;
+        }
+        String tid = idOf.apply(targetAddr);
+        if (tid != null) {
+            edges.add(new Event.Edge(fromId, tid, "thread", ""));
+        }
     }
 
     // ============================ 条形图（排序 / 查找） ============================

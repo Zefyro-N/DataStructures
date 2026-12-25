@@ -174,7 +174,21 @@ class HuffmanTreeAndViewHintsTest {
         }
         String at = where + "：布局=" + logic.layout() + " 结点=" + n + " 边=" + e;
         switch (logic.layout()) {
-            case TREE -> assertEquals(n - 1, e, "TREE 的边数必须等于结点数-1 → " + at);
+            case TREE -> {
+                // TASK-0024：线索树会带 kind="thread" 的虚线线索边（不是树结构边），
+                // 所以"树边 = 结点数-1"只看结构边 lchild/rchild；thread 边只允许指向已存在的结点
+                long structEdges = logic.edges().stream()
+                        .filter(x -> x.kind().equals("lchild") || x.kind().equals("rchild")).count();
+                assertEquals(n - 1, structEdges,
+                        "TREE 的结构边（lchild/rchild）必须等于结点数-1 → " + at);
+                java.util.Set<String> ids = new java.util.HashSet<>();
+                for (Event.Node nd : logic.nodes()) {
+                    ids.add(nd.id());
+                }
+                for (Event.Edge x : logic.edges()) {
+                    assertTrue(ids.contains(x.to()), "边的目标必须是本帧的结点 → " + at);
+                }
+            }
             case GRAPH -> {
                 // 建图前的过渡帧（矩阵还全是 0）允许无边：留给整段规则判
             }

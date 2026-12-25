@@ -30,6 +30,17 @@ public final class CodeSniffer {
     private static final Map<String, String[]> CPP = new LinkedHashMap<>();
     private static final Map<String, String[]> NEAR_CPP = new LinkedHashMap<>();
     private static final Map<String, String[]> BANNED_FN = new LinkedHashMap<>();
+    /**
+     * 输入类不支持的函数（TASK-0024 §二-4）：<b>②档</b>（改一处就能演示）——
+     * 每条 = 准确原因 + 可直接照抄的改法。全部集中在这里，别再散落到别处。
+     */
+    private static final Map<String, String[]> ADAPT_INPUT_FN = new LinkedHashMap<>();
+
+    /** 改一整行 / 读一个单词的通用改法（可照抄）。 */
+    private static final String READ_WORD_OR_LINE =
+            "读一个单词：scanf(\"%s\", buf); 读一整行：int c; while ((c = getchar()) != '\\n' && c != EOF) { ... }";
+    private static final String READ_LINE_GETCHAR =
+            "用 getchar 循环读一行：int c; while ((c = getchar()) != '\\n' && c != EOF) { ... }";
 
     static {
         CPP.put("class", new String[]{"class（类定义）", "改用 struct + 一组函数"});
@@ -59,6 +70,22 @@ public final class CodeSniffer {
         BANNED_FN.put("ofstream", new String[]{"ofstream", "本工具不做文件 IO"});
         BANNED_FN.put("system", new String[]{"system（调用外部命令）", "本工具不执行外部命令"});
         BANNED_FN.put("exit", new String[]{"exit()", "用 return 结束程序"});
+
+        ADAPT_INPUT_FN.put("gets", new String[]{
+                "本工具不支持 gets（已被 C 标准废弃，而且不安全）", READ_WORD_OR_LINE});
+        ADAPT_INPUT_FN.put("fgets", new String[]{
+                "fgets 需要 FILE*（文件 IO 不在子集）", READ_WORD_OR_LINE});
+        ADAPT_INPUT_FN.put("sscanf", new String[]{
+                "本工具不支持 sscanf（从字符串解析输入）",
+                "把字符串换成录入用 scanf(...)（如 scanf(\"%d\", &a);），或手动逐字符扫描（配合 strlen / 下标）"});
+        ADAPT_INPUT_FN.put("getline", new String[]{
+                "getline 是 C++ / POSIX 扩展，不在子集", READ_LINE_GETCHAR});
+        ADAPT_INPUT_FN.put("getch", new String[]{
+                "getch 是 conio.h 的非标准函数",
+                "改用 getchar()；本工具有交互输入条，键入后按回车（或点「提交」）"});
+        ADAPT_INPUT_FN.put("getche", new String[]{
+                "getche 是 conio.h 的非标准函数",
+                "改用 getchar()；本工具有交互输入条，键入后按回车（或点「提交」）"});
     }
 
     /**
@@ -84,10 +111,23 @@ public final class CodeSniffer {
             if (near != null && !member) {
                 return new Hit(text, near[0], near[1], t.line(), t.col(), false);
             }
-            String[] banned = BANNED_FN.get(text);
             boolean called = i + 1 < tokens.size() && tokens.get(i + 1).kind() == TokenKind.LPAREN;
+            String[] banned = BANNED_FN.get(text);
             if (banned != null && called) {
                 return new Hit(text, banned[0], banned[1], t.line(), t.col(), true);
+            }
+            // 输入类不支持函数：②档 + 准确原因 + 可照抄改法（TASK-0024 §二-4）
+            String[] adapt = ADAPT_INPUT_FN.get(text);
+            if (adapt != null && called && !member) {
+                return new Hit(text, adapt[0], adapt[1], t.line(), t.col(), false);
+            }
+            // scanf 扫描集 %[...]：在检查/编译期就拦（不能等到运行时才报）
+            if ("scanf".equals(text) && called && i + 2 < tokens.size()) {
+                Token fmt = tokens.get(i + 2);
+                if (fmt.kind() == TokenKind.STR_LIT && fmt.sval() != null && fmt.sval().contains("%[")) {
+                    return new Hit("scanf", "本工具不支持 scanf 的扫描集 %[...]（读一整行请别用它）",
+                            READ_LINE_GETCHAR, t.line(), t.col(), false);
+                }
             }
         }
         return null;

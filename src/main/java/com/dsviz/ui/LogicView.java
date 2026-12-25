@@ -563,28 +563,9 @@ public final class LogicView extends Pane {
         if (root == null) {
             root = nodes.get(0).id();
         }
-        Map<String, Integer> order = new HashMap<>();
-        Map<String, Integer> depth = new HashMap<>();
-        int[] counter = {0};
-        assignTree(root, 0, children, L.edges(), order, depth, counter);
-
-        // 防重叠（TASK-0004 §三-6-1）：横坐标按“中序序号”排，同一层不会撞车；
-        // 位宽随步长收缩，保证 box 之间永远留缝；整棵树在画布内居中。
-        int maxOrder = Math.max(1, counter[0]);
-        int maxDepth = depth.values().stream().max(Integer::compareTo).orElse(1);
-        double xStep = Math.min(88, Math.max(26, (w - 40) / Math.max(1, maxOrder)));
-        double bw = Math.max(16, Math.min(46, xStep - 8));
-        double bh = Math.max(20, Math.min(34, bw * 0.74));
-        double yStep = Math.min(74, Math.max(bh + 14, (h - 110) / Math.max(1, maxDepth)));
-        double x0 = (w - (maxOrder - 1) * xStep) / 2;
-        x0 = Math.max(bw / 2 + 6, x0);
-
-        Map<String, double[]> pos = new HashMap<>();
-        for (Event.Node n : nodes) {
-            int o = order.getOrDefault(n.id(), 0);
-            int d = depth.getOrDefault(n.id(), 0);
-            pos.put(n.id(), new double[]{x0 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
-            hitRects.put(n.id(), new double[]{x0 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
+        Map<String, double[]> pos = treeLayout(nodes, L.edges(), w, h, children, root);
+        for (Map.Entry<String, double[]> en : pos.entrySet()) {
+            hitRects.put(en.getKey(), en.getValue());
         }
         // 先画孩子边，再画线索（虚线），最后画结点
         for (Event.Edge e : L.edges()) {
@@ -619,7 +600,116 @@ public final class LogicView extends Pane {
         drawMarks(g, L.marks(), pos);
     }
 
-    private void assignTree(String id, int d, Map<String, List<String>> children,
+    /**
+     * 树布局的<b>纯函数</b>（TASK-0024 §二-2，可单测）：id → {x, y, w, h}。
+     *
+     * <p>坐标公式与旧实现逐字一致（正常遍历的树坐标不变）：
+     * 横坐标按中序序号、纵坐标按深度，位宽随步长收缩、整棵树居中。
+     *
+     * <p>新增：有结点没被孩子边覆盖（根选错 / 线索边 / 多于一个连通片）时，
+     * 旧代码给它们默认 order=0/depth=0 ⇒ 全部叠在根的位置（只剩一个可见框）。
+     * 现在把这些**孤立结点**单独排在树下方的一行/网格里（居中、等距），
+     * 任意两个结点坐标不相等、且限制在画布内。
+     */
+    public static Map<String, double[]> treeLayout(List<Event.Node> nodes, List<Event.Edge> edges,
+                                                   double w, double h) {
+        Map<String, List<String>> children = new HashMap<>();
+        for (Event.Edge e : edges) {
+            if (e.kind().equals("lchild") || e.kind().equals("rchild")) {
+                children.computeIfAbsent(e.from(), k -> new ArrayList<>()).add(e.to());
+            }
+        }
+        Map<String, String> parent = new HashMap<>();
+        for (Event.Edge e : edges) {
+            if (e.kind().equals("lchild") || e.kind().equals("rchild")) {
+                parent.put(e.to(), e.from());
+            }
+        }
+        String root = null;
+        for (Event.Node n : nodes) {
+            if (!parent.containsKey(n.id())) {
+                root = n.id();
+                break;
+            }
+        }
+        if (root == null && !nodes.isEmpty()) {
+            root = nodes.get(0).id();
+        }
+        return treeLayout(nodes, edges, w, h, children, root);
+    }
+
+    /** 同上（children/root 已算好时的内部版本；抽出来只为少遍历一遍边）。 */
+    private static Map<String, double[]> treeLayout(List<Event.Node> nodes, List<Event.Edge> edges,
+                                                    double w, double h,
+                                                    Map<String, List<String>> children, String root) {
+        Map<String, Integer> order = new HashMap<>();
+        Map<String, Integer> depth = new HashMap<>();
+        int[] counter = {0};
+        if (root != null) {
+            assignTree(root, 0, children, edges, order, depth, counter);
+        }
+        // 防重叠（TASK-0004 §三-6-1）：横坐标按“中序序号”排，同一层不会撞车；
+        // 位宽随步长收缩，保证 box 之间永远留缝；整棵树在画布内居中。
+        int maxOrder = Math.max(1, counter[0]);
+        int maxDepth = depth.values().stream().max(Integer::compareTo).orElse(1);
+        double xStep = Math.min(88, Math.max(26, (w - 40) / Math.max(1, maxOrder)));
+        double bw = Math.max(16, Math.min(46, xStep - 8));
+        double bh = Math.max(20, Math.min(34, bw * 0.74));
+        double yStep = Math.min(74, Math.max(bh + 14, (h - 110) / Math.max(1, maxDepth)));
+        double x0 = (w - (maxOrder - 1) * xStep) / 2;
+        x0 = Math.max(bw / 2 + 6, x0);
+
+        Map<String, double[]> pos = new HashMap<>();
+        List<Event.Node> orphans = new ArrayList<>();
+        for (Event.Node n : nodes) {
+            Integer o = order.get(n.id());
+            Integer d = depth.get(n.id());
+            if (o == null || d == null) {
+                orphans.add(n);             // 没被孩子边走到：不能默认 (0,0) 叠到根上
+                continue;
+            }
+            pos.put(n.id(), new double[]{x0 + o * xStep - bw / 2, 56 + d * yStep, bw, bh});
+        }
+        if (!orphans.isEmpty()) {
+            // 孤立结点：排在树下方的一行/网格，居中、等距，夹在画布内
+            int m = orphans.size();
+            double gapX = 8;
+            double gapY = 10;
+            double margin = 12;
+            int perRow = Math.max(1, (int) Math.floor((w - 2 * margin + gapX) / (bw + gapX)));
+            perRow = Math.min(perRow, m);
+            int rows = (m + perRow - 1) / perRow;
+            double totalW = perRow * bw + (perRow - 1) * gapX;
+            double startX = Math.max(margin, (w - totalW) / 2);
+            double top = 56 + (maxDepth + 1) * yStep;
+            double availH = Math.max(0, h - 4 - top - bh);
+            double dy = rows > 1 ? Math.min(bh + gapY, availH / (rows - 1)) : 0;
+            if (rows > 1 && dy < 1) {
+                // 竖直空间不够：按单行铺（perRow 调大）
+                perRow = m;
+                rows = 1;
+                totalW = perRow * bw + (perRow - 1) * gapX;
+                startX = Math.max(margin, (w - totalW) / 2);
+                dy = 0;
+            }
+            for (int i = 0; i < m; i++) {
+                int col = i % perRow;
+                int row = i / perRow;
+                double x = startX + col * (bw + gapX);
+                double y = top + row * dy;
+                if (y + bh > h - 4) {
+                    y = Math.max(4, h - 4 - bh);
+                }
+                if (x + bw > w - 4) {
+                    x = Math.max(4, w - 4 - bw);
+                }
+                pos.put(orphans.get(i).id(), new double[]{x, y, bw, bh});
+            }
+        }
+        return pos;
+    }
+
+    private static void assignTree(String id, int d, Map<String, List<String>> children,
                             List<Event.Edge> edges, Map<String, Integer> order,
                             Map<String, Integer> depth, int[] counter) {
         List<String> kids = children.getOrDefault(id, List.of());

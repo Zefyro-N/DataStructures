@@ -1291,7 +1291,8 @@ public final class Interpreter {
                 return nameOf(lv) + " = " + d;
             }
             default -> throw DsvizError.compile(c.line, c.col,
-                    "scanf 格式符 %" + conv + "（支持 %d %u %x %o %c %s %f）", null);
+                    "scanf 格式符 %" + conv + "（支持 %d %u %x %o %c %s %f）",
+                    conv == '[' ? "扫描集 %[...] 不支持；改用 getchar 循环读到 '\\n' 或分隔符。" : null);
         }
     }
 

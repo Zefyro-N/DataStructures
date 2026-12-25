@@ -67,10 +67,15 @@ java -jar target\dist\DSViz.jar
 ## 5. 教学子集
 
 **支持**：`int/char/double/float/void`、`typedef`、`struct`、数组（含初始化列表、省略长度、`{0}` 清零、多维）、指针与 `&` 引用形参、函数指针参数（窄支持）、递归、`enum`、带参宏、`switch`、`do-while`、位运算、复合赋值、`unsigned`；
-`printf` 全格式（与 gcc 8.1.0 逐字符一致）、`sprintf`（同一套格式串，写内存并返回长度，越界报错）、`scanf`（**交互** / **预填**两种模式；格式串里的空白 = 跳过输入空白，`%c` 不带空白仍不跳）、`getchar`/`putchar`、`string.h` 五个函数、`ctype.h` 七个函数、`malloc`/`free`（模拟堆，确定性地址）；
+`printf` 全格式（与 gcc 8.1.0 逐字符一致）、`sprintf`（同一套格式串，写内存并返回长度，越界报错）、
+`scanf`（**交互** / **预填**两种模式；格式符 `%d %u %x %o %c %s %f` + 宽度 + 格式串空白 = 跳过输入空白；`%c` 不带空白不跳）、`getchar`、`putchar`、`string.h` 五个函数、`ctype.h` 七个函数、`malloc`/`free`（模拟堆，确定性地址）；
 `rand()`/`srand()`（**默认种子 1**，同一示例每次跑结果一样）、`time(NULL)` 常量。
 
-**不支持**（会给出准确原因 + 改写建议，不是"语法错误"糊过去）：文件 IO（`fopen/fscanf` 等）、`gets`/`puts`、扫描集 `%[…]`、变长数组 VLA、`goto` 与标签、`union`、位域、函数指针变量（非参数）、多线程、变参函数、条件编译、C++（`class`/`using`/`cout`/`new`/`delete`）、`system`/`exit`。
+**不支持**（会给出准确原因 + 可照抄的改写建议，不是"语法错误"糊过去）：
+- 输入类（判 **② 需少量适配**）：`gets`、`fgets`、`sscanf`、`getline`、`getch`/`getche`、`scanf` 的扫描集 `%[…]` —— 每条都给「读一个单词 `scanf("%s", buf)` / 读一整行 `getchar` 循环」这类改法；
+- 文件 IO / 系统（判 **③ 超出范围**）：`fopen/fclose/fread/fwrite/fprintf/fscanf/system/exit`、`puts`；
+- 语言特性：变长数组 VLA、`goto` 与标签、`union`、位域、函数指针变量（非参数）、多线程、变参函数、条件编译；
+- C++（判 **③**）：`class`/`using`/`cout`/`cin`/`iostream`/`new`/`delete` 等（引导语保留：改用 C 结构体 + `printf/scanf`）。
 
 三档判定（`InputVerdict`：词法 → 嗅探 → 语法 → 类型 + 能力表）覆盖 46 份真实语料，**判定准确率 100%**。
 
@@ -186,3 +191,4 @@ Compress-Archive dist\StructView\* dist\StructView-portable-0.1.0-win64.zip
 | UI 三批 | 三列骨架 + 底部三态（B1）→ 右侧详情/日志 + 设置页 + 布局持久化（B2）→ `Node.addr` 逻辑↔内存联动（B3） |
 | 收尾 | 产品定名「构序 / StructView」与图标；清理非教学类附加模块；数据结构名称中/英切换；`LICENSE` 改回 MIT 并重写本 README |
 | 交互输入修通 | `scanf` 格式空白语义、`sprintf`、「手动输入（忽略示例预填）」开关、粘贴不再沿用旧示例预填、每次等待都弹输入条、等输入不计入 3 s 超时上限、示例下拉显示中文名 |
+| 线索树与引导 | 线索树按结构选真根（全局游标 `pre` 不再抢根）、孤立结点不重叠（`treeLayout` 纯函数）、线索虚线可见（`thread` 边）、不支持输入函数（`gets/fgets/sscanf/getline/getch/scanf %[...]`）给准确原因 + 可照抄改法 |

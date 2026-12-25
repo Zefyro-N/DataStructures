@@ -620,3 +620,18 @@ Owner 实际使用后判定"用不到" ⇒ 连根拔除（不是隐藏、不是�
 | 手动输入开关 | `⚙ 诊断 → 手动输入（忽略示例预填）`（默认关）；开时示例也走交互输入条，实参保留 |
 | 诊断 | `--manual-input`、`--paste-file=<path>`、`--ui=open-diag`、`--ui=manual-input` |
 | 验证 | 244 测试（新增 `ScanfWsSprintfTest` 14 条，含 Owner 中序线索二叉树原样 `src/test/resources/thr-user.c` 端到端）；便携版真键盘/真鼠标取证（粘贴→①档→`%d`→`%c`→前驱 E/后继 F） |
+
+---
+
+## 29. 线索树真根 / 孤立结点摆位 / 线索虚线 / 输入引导（TASK-0024）
+
+| 项 | 内容 |
+|---|---|
+| 根选择（`LogicBuilder.pickTreeCand`） | 优先级：① `view.root`（最高）→ ② **结构判真根** → ③ 回退原规则（外层帧 → 当前帧）。真根 = 候选集（外层 + 当前帧里带 lchild/rchild 的结构体指针）中，**没有任何"真孩子指针"指向**的结点；`collectChildTargets` 沿 `lchild`（`ltag≠1`）/`rchild`（`rtag≠1`）遍历，无 tag 字段的普通二叉树全部指针都算孩子。多个真根时名字像 `T/root/bt/tree/bitree/btree/...` 加分（只做平分，不单独靠名字）。成环/森林/空树 → 回退，不抛异常 |
+| 为什么 | 线索化后全局游标 `pre` 指向中序最后一个结点 C，旧 `candOf(outerRoots)` 按插入顺序先命中 `pre` ⇒ 根选成 C（A 不在 order/depth 默认 (0,0) 四个结点叠在根位置，只剩 3 个可见框） |
+| 布局纯函数（`ui.LogicView.treeLayout(nodes, edges, w, h)`，public static） | 正常树公式逐字不变（中序序号 × 深度，xStep≤88、bw≤46、bh≤34、yStep≤74、居中）；没被孩子边覆盖的**孤立结点**单独排在树下方一行/网格（居中、等距、夹在画布内），任意两点坐标不同 |
+| 线索虚线（`LogicBuilder.walkTree` + `addThreadEdge`） | `ltag/rtag==1` 时不递归，改为：目标地址 `idOf` 有结点 → 补一条 `Edge(from, tid, "thread", "")`（NULL 线索不画）。`thread` 边不进 `children`，`LogicView.assignTree` 只认 lchild/rchild，故不影响结构定位；视图本来就按 kind=thread 画紫色虚线（`EDGE_THREAD #7C4DD6`） |
+| 边数变化（登记） | `threaded`：5 → 10（5 结构 + 5 thread：D→B、E→B、E→A、F→A、F→C）；`thr-user.c`：5 → 10（5 结构 + 5 thread 同上，根从 C 改 A 后 5 条孩子边为 A→B/A→C/B→D/B→E/C→F）；`ch05-thread-tree` 语料：2 结构 + 2 thread（非示例）。其它 55 个示例边数不变（无 `ltag/rtag`） |
+| 测例更新 | `HuffmanTreeAndViewHintsTest.assertFrameEdgesOk` 与 `ViewRootAndMatrixVerdictTest.fakeVisualizationGuardStillBites`：TREE 的「边数 = 结点数-1」改判**结构边**（`lchild/rchild` 计数），thread 边不计；并校验每条边端点都是本帧结点 |
+| 输入引导（`CodeSniffer.ADAPT_INPUT_FN`） | 集中一处：`gets`（C 标准废弃 + 不安全）、`fgets`（FILE* 文件 IO 不在子集）、`sscanf`（字符串解析）、`getline`（POSIX 扩展）、`getch/getche`（conio.h 非标准）→ 返回 `outOfScope=false`（② NEEDS_ADAPT）+ 原因 + 可照抄改法（`scanf("%s", buf)` / `getchar` 循环）；`scanf` 后紧跟字符串字面量含 `%[` → 同样在嗅探阶段拦（②）。`TypeChecker.BANNED` 移除 `gets/getch`（避免「不做文件 IO / 系统调用」误导）。`cin`/`iostream` 等 C++ 仍 ③ 不变。`Interpreter.doScanf` 的 `%[` 报错补 getchar 改法 hint |
+| 验证 | 257 测试（新增 `TreeRootGuidanceTest` 13 条）；`thr-user.c` 根 T 落 A(0x0F80)、6 结点不重叠、5 条线索虚线；56 示例布局回归通过 |
