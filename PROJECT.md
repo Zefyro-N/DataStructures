@@ -604,3 +604,19 @@ Owner 实际使用后判定"用不到" ⇒ 连根拔除（不是隐藏、不是�
 - 两处"术语与说明共用一个左括号"的 caption（下标型二叉树、顺序存储线性表）：
   中英都只替到说明词为止（`二叉树（数组下标表示` ↔ `Binary tree (array-indexed`），
   其余文字原样保留 —— 这是"只换类型名"规则的直接结果。
+
+---
+
+## 28. scanf 空白 / sprintf / 交互输入端到端（TASK-0023）
+
+| 项 | 内容 |
+|---|---|
+| 目标 | 让「粘一段要 `scanf` 的代码 → 运行 → 在输入条逐项输入 → 跑完」真正可用（此前会静默吃旧示例预填、第二次等待不弹条） |
+| 引擎 | `InputSource.skipWhitespace(...)`（C 语义：格式串空白 = 跳过输入空白）；`Interpreter.doScanf` 遇空白调它；`%c` 不带空白仍不跳、`getchar` 不跳；`sprintf` 复用 `formatAll`（与 printf 同一套格式串），写内存 + NUL、返回长度、不产生 stdout，越界（长度+1 > 容量）报运行期错误「sprintf 目标缓冲区太小（需要 X 字节，只有 Y）」 |
+| 超时 | `Budget.pauseWall()/resumeWall()`：交互等待期间墙钟暂停（否则用户打字段 >3 s 就被判「执行超时」） |
+| 交互链 | `InputSource.Interactive.fill()` 不再把 `onWaiting` 清成 null ⇒ 每次等待都会弹输入条 |
+| 粘贴 | `MainApp.onEditorTextChanged`：编辑器内容不再等于已载入示例 ⇒ 清 `sampleInput/sampleInputText/sampleViewLayout/sampleViewRoot`，入口仍是示例填的那个就一并清空 |
+| 重跑 | `run()` 开头 `liveInput.close()` 中止旧等待；`onWaiting` 回调与 task 回调用 `liveInput != interactive` 身份判断，旧一轮不得改新状态 |
+| 手动输入开关 | `⚙ 诊断 → 手动输入（忽略示例预填）`（默认关）；开时示例也走交互输入条，实参保留 |
+| 诊断 | `--manual-input`、`--paste-file=<path>`、`--ui=open-diag`、`--ui=manual-input` |
+| 验证 | 244 测试（新增 `ScanfWsSprintfTest` 14 条，含 Owner 中序线索二叉树原样 `src/test/resources/thr-user.c` 端到端）；便携版真键盘/真鼠标取证（粘贴→①档→`%d`→`%c`→前驱 E/后继 F） |

@@ -27,6 +27,9 @@ public final class Budget {
     private int statements;
     private int heapBytes;
     private final long startNanos;
+    /** 等用户输入（交互）期间不计入墙钟（TASK-0023）：用户打字慢不能算代码"执行超时"。 */
+    private long pausedNanos;
+    private long pauseStart = -1;
 
     public Budget() {
         this(MAX_STATEMENTS, MAX_DEPTH, MAX_HEAP_BYTES, MAX_WALL_NANOS);
@@ -48,7 +51,9 @@ public final class Budget {
                     "疑似死循环：已执行 " + maxStatements + " 条语句仍未结束，已强制中止",
                     "检查循环条件与终止条件是否写错；递归请确认 base case 可达。");
         }
-        if (System.nanoTime() - startNanos > maxWallNanos) {
+        long now = System.nanoTime();
+        long paused = pausedNanos + (pauseStart >= 0 ? now - pauseStart : 0);
+        if (now - startNanos - paused > maxWallNanos) {
             throw DsvizError.runtime(line, col,
                     "执行超时（超过 " + (maxWallNanos / 1_000_000L) + " 毫秒），已强制中止",
                     "这段代码本身就在耗时，或循环次数过大；先缩小数据规模。");
@@ -82,7 +87,24 @@ public final class Budget {
     }
 
     public long elapsedMillis() {
-        return (System.nanoTime() - startNanos) / 1_000_000L;
+        long now = System.nanoTime();
+        long paused = pausedNanos + (pauseStart >= 0 ? now - pauseStart : 0);
+        return (now - startNanos - paused) / 1_000_000L;
+    }
+
+    /** 开始等用户输入（交互模式）：墙钟暂停计时。 */
+    public void pauseWall() {
+        if (pauseStart < 0) {
+            pauseStart = System.nanoTime();
+        }
+    }
+
+    /** 用户输入到达、继续执行：把这期间的等待时间从墙钟里扣掉。 */
+    public void resumeWall() {
+        if (pauseStart >= 0) {
+            pausedNanos += System.nanoTime() - pauseStart;
+            pauseStart = -1;
+        }
     }
 
     /** 便于测试：把上限压到很小。 */

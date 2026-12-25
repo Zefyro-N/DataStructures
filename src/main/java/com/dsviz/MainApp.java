@@ -120,6 +120,14 @@ public class MainApp extends javafx.application.Application {
     private String sampleInputText;
     /** 载入示例时的源码 + 视图提示：只有"编辑器内容仍是这个示例"时才沿用视图提示。 */
     private String loadedSampleCode = "";
+    /** 载入示例时写进 entryBox 的入口名（编辑器内容一变就据此清掉示例状态，TASK-0023 §二-3-4）。 */
+    private String sampleEntry;
+    /** loadSample 正在写编辑器文本（此时的文本变化不是"粘贴"）。 */
+    private boolean loadingSample;
+    /** 手动输入（忽略示例预填）：勾上后示例也走交互输入条（TASK-0023 §二-4）。 */
+    private javafx.scene.control.CheckBox manualInput;
+    /** ⚙ 诊断菜单按钮（--ui=open-diag 展开取证用）。 */
+    private javafx.scene.control.MenuButton diagMenu;
     private String sampleViewLayout;
     private String sampleViewRoot;
     /** 三档判定角标。 */
@@ -195,6 +203,10 @@ public class MainApp extends javafx.application.Application {
         sampleBox.setValue(SAMPLES.get(0));
         forceInteractive = getParameters().getRaw().contains("--interactive");
         pasteMode = getParameters().getRaw().contains("--paste-mode");
+        if (getParameters().getRaw().contains("--manual-input") && manualInput != null) {
+            // 诊断：等价于用户勾上诊断菜单里的「手动输入（忽略示例预填）」
+            manualInput.setSelected(true);
+        }
         for (String a : getParameters().getRaw()) {
         }
         for (String a : getParameters().getRaw()) {
@@ -225,6 +237,17 @@ public class MainApp extends javafx.application.Application {
                         entryBox.setValue("");
                         argsArea.setText("");
                     }
+                }
+            }
+        }
+        // --paste-file=<path>：先 --sample=… 再模拟"往编辑器里粘贴一份代码"（走同一个文本监听）
+        for (String a : getParameters().getRaw()) {
+            if (a.startsWith("--paste-file=")) {
+                try {
+                    editor.setText(java.nio.file.Files.readString(
+                            java.nio.file.Path.of(a.substring("--paste-file=".length()))));
+                } catch (Exception ex) {
+                    setStatus("--paste-file 读取失败：" + ex.getMessage());
                 }
             }
         }
@@ -374,6 +397,16 @@ public class MainApp extends javafx.application.Application {
                 case "open-samples" -> javafx.application.Platform.runLater(() -> {
                     if (sampleBox != null) {
                         sampleBox.show();
+                    }
+                });
+                case "open-diag" -> javafx.application.Platform.runLater(() -> {
+                    if (diagMenu != null) {
+                        diagMenu.show();
+                    }
+                });
+                case "manual-input" -> javafx.application.Platform.runLater(() -> {
+                    if (manualInput != null) {
+                        manualInput.setSelected(true);
                     }
                 });
                 case "select-node" -> waitForFramesThen(() -> {
@@ -562,11 +595,16 @@ public class MainApp extends javafx.application.Application {
         injectHeader.setOnAction(e -> syncPreambleView());
         strictBounds = new CheckBox("严格模式（越界读也中止）");
         perfLog = new CheckBox("渲染耗时日志");
+        // TASK-0023 §二-4：打开后连示例也走交互输入条（默认关：示例用自带预填自动跑完）
+        manualInput = new CheckBox("手动输入（忽略示例预填）");
+        manualInput.setTooltip(new javafx.scene.control.Tooltip(
+                "勾上后，运行示例也要在输入条里逐项输入（默认关：示例用自带预填数据自动跑完）"));
 
         javafx.scene.control.MenuButton diag = new javafx.scene.control.MenuButton("⚙ 诊断");
         diag.getStyleClass().add("flat-menu");
         diag.getItems().addAll(customItem(injectHeader), customItem(strictBounds),
-                customItem(perfLog));
+                customItem(manualInput), customItem(perfLog));
+        this.diagMenu = diag;
         diag.setTooltip(new javafx.scene.control.Tooltip("低频选项：预置头 / 严格模式 / 耗时日志"));
 
         javafx.scene.control.MenuButton panelMenu = new javafx.scene.control.MenuButton("面板");
@@ -629,7 +667,10 @@ public class MainApp extends javafx.application.Application {
     private Region buildCenter() {
         editor = new EditorPane();
         verdictDebounce.setOnFinished(e -> runVerdict());
-        editor.codeArea().textProperty().addListener((o, a, b) -> verdictDebounce.playFromStart());
+        editor.codeArea().textProperty().addListener((o, a, b) -> {
+            verdictDebounce.playFromStart();
+            onEditorTextChanged(b);
+        });
 
         TitledPane preamble = new TitledPane("教材预置头（自动注入，可关闭）", readonly(Driver.preamble(), 9));
         preamble.setExpanded(false);
@@ -1160,6 +1201,7 @@ public class MainApp extends javafx.application.Application {
 
     private void loadSample(String name) {
         try {
+            loadingSample = true;
             editor.setText(Driver.resource("/samples/" + name + ".c"));
             String json = Driver.resource("/samples/" + name + ".json");
             LaunchConfig cfg = LaunchConfig.parse(json);
@@ -1168,12 +1210,42 @@ public class MainApp extends javafx.application.Application {
             sampleInput = cfg.inputValues;
             sampleInputText = cfg.inputText;
             loadedSampleCode = editor.getText();
+            sampleEntry = cfg.entry;
             sampleViewLayout = cfg.viewLayout;
             sampleViewRoot = cfg.viewRoot;
             setStatus("已载入示例 " + name);
         } catch (RuntimeException ex) {
             setStatus("示例载入失败：" + ex.getMessage());
+        } finally {
+            loadingSample = false;
         }
+    }
+
+    /**
+     * 编辑器内容不再是已载入示例 ⇒ 按「粘贴代码」处理（TASK-0023 §二-3-4）：
+     * 清掉示例专属的入口 / 实参 / 预填输入 / 视图提示，需要输入时走交互输入条。
+     *
+     * <p>只在"原来确实载入过示例"且"入口仍是我填的那个"时清 —— 用户自己改过的入口不碰。
+     */
+    private void onEditorTextChanged(String text) {
+        if (loadingSample || loadedSampleCode == null || loadedSampleCode.isBlank()) {
+            return;
+        }
+        if (text != null && text.strip().equals(loadedSampleCode.strip())) {
+            return;
+        }
+        loadedSampleCode = "";
+        sampleInput = java.util.List.of();
+        sampleInputText = null;
+        sampleViewLayout = null;
+        sampleViewRoot = null;
+        if (entryBox != null && java.util.Objects.equals(entryBox.getValue(), sampleEntry)) {
+            entryBox.setValue("");
+            if (argsArea != null) {
+                argsArea.setText("{}");
+            }
+        }
+        sampleEntry = null;
     }
 
     /**
@@ -1227,6 +1299,13 @@ public class MainApp extends javafx.application.Application {
 
     private void run() {
         stopPlay();
+        // 上一轮若还挂在等输入：先中止并断开 —— 旧引擎线程不得悬挂等待，
+        // 旧 task 的回调也不得覆盖这一次的运行状态（TASK-0023 §二-3-5）
+        if (liveInput != null) {
+            liveInput.close();
+            liveInput = null;
+        }
+        hideInputBar();
         // 清空上一次运行的残留：换示例/重跑时右侧不能还挂着上一个程序的图（TASK-0006 §三-2）
         clearViewsForRun();
         String code = editor.getText();
@@ -1250,22 +1329,24 @@ public class MainApp extends javafx.application.Application {
                 cfg = new LaunchConfig(base.entry, base.args(), base.raw(),
                         forcedView != null ? forcedView : (sameAsSample ? sampleViewLayout : null),
                         forcedRoot != null ? forcedRoot : (sameAsSample ? sampleViewRoot : null),
-                        sampleInput, sampleInputText, base.viewDirected);
-            } else if (!sampleInput.isEmpty() || (sampleInputText != null && !sampleInputText.isBlank())) {
-                // 没有入口但有预填输入：粘贴场景下 main 自己会跑，输入仍要按序喂进去
+                        sameAsSample ? sampleInput : java.util.List.of(),
+                        sameAsSample ? sampleInputText : null, base.viewDirected);
+            } else if (sampleInput.isEmpty() && (sampleInputText == null || sampleInputText.isBlank())) {
+                cfg = LaunchConfig.none();
+            } else {
+                // 没有入口但有预填输入（只有示例还有输入时才会走到这里）
                 cfg = new LaunchConfig(null, java.util.Map.of(), "{}", null, null,
                         sampleInput, sampleInputText);
-            } else {
-                cfg = LaunchConfig.none();
             }
         } catch (DsvizError e) {
             showError(e);
             return;
         }
-        if (forceInteractive && cfg != null) {
-            // 强制交互：把预填数据清掉，让引擎真的去等输入
-            cfg = new LaunchConfig(cfg.entry, java.util.Map.of(), cfg.raw(),
-                    cfg.viewLayout, cfg.viewRoot, java.util.List.of(), null);
+        final boolean manual = manualInput != null && manualInput.isSelected();
+        if ((forceInteractive || manual) && cfg != null) {
+            // 强制 / 手动输入：把预填数据清掉，让引擎真的去等输入（实参保留，TASK-0023 §二-4）
+            cfg = new LaunchConfig(cfg.entry, cfg.args(), cfg.raw(),
+                    cfg.viewLayout, cfg.viewRoot, java.util.List.of(), null, cfg.viewDirected);
         }
         LaunchConfig finalCfg = cfg;
         // 交互输入：引擎线程在 scanf 处阻塞，UI 这里显示输入条（TASK-0005 §三-1 模式 1）
@@ -1273,13 +1354,17 @@ public class MainApp extends javafx.application.Application {
                 new com.dsviz.core.runtime.InputSource.Interactive();
         liveInput = interactive;
         interactive.setOnWaiting(() -> javafx.application.Platform.runLater(() -> {
+            if (liveInput != interactive) {
+                return;                     // 旧一轮运行的等待，不再弹条
+            }
             showPartialFrames(interactive.partialFrames());
             showInputBar("等待输入（第 " + interactive.pendingLine()
                     + " 行，格式 " + interactive.pendingWhat() + "）");
         }));
         // 有预填数据就交给引擎按序消费（无人值守可复现）；没有才走交互等待
         final com.dsviz.core.runtime.InputSource inputForRun =
-                (!forceInteractive && finalCfg != null && finalCfg.hasInput()) ? null : interactive;
+                (!forceInteractive && !manual && finalCfg != null && finalCfg.hasInput())
+                        ? null : interactive;
         var task = new javafx.concurrent.Task<Driver.RunResult>() {
             @Override
             protected Driver.RunResult call() {
@@ -1287,11 +1372,17 @@ public class MainApp extends javafx.application.Application {
             }
         };
         task.setOnSucceeded(e -> {
+            if (liveInput != interactive) {
+                return;                     // 旧一轮的回调：不得覆盖新一次运行的状态
+            }
             hideInputBar();
             liveInput = null;
             showResult(task.getValue());
         });
         task.setOnFailed(e -> {
+            if (liveInput != interactive) {
+                return;
+            }
             hideInputBar();
             liveInput = null;
             setStatus("运行失败：" + task.getException());

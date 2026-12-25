@@ -67,7 +67,7 @@ public final class TypeChecker {
 
     /** 内建函数（TASK-0005 起含 scanf / rand / srand / time / string.h 五函数）。 */
     private static final Set<String> BUILTINS = Set.of(
-            "printf", "malloc", "free", "sizeof",
+            "printf", "sprintf", "malloc", "free", "sizeof",
             "scanf", "rand", "srand", "time",
             "strlen", "strcpy", "strcmp", "strcat", "memset",
             "getchar", "putchar",

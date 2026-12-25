@@ -829,9 +829,106 @@ public final class Interpreter {
                     "printf 的第一个参数必须是字符串字面量",
                     "本工具不做运行期格式串拼接；请直接写 \"%d\\n\" 这样的字面量。");
         }
-        String fmt = lit.value;
+        String body = formatAll(c, fmtExpr, lit.value, 1, "printf");
+        appendOutput(body);
+        return Value.ofInt(body.length());
+    }
+
+    /**
+     * {@code int sprintf(char *dst, const char *fmt, ...)}（TASK-0023 §二-2）。
+     *
+     * <p>格式串与 {@link #formatAll} 完全同一套（复用，不复制），结果写进内存（{@code '\0'} 结尾），
+     * <b>不产生 stdout</b>，返回写入字符数（不含 {@code '\0'}）。
+     * 写入前先算长度：装不下（长度+1 > 容量）就报错，绝不静默截断/写坏相邻内存。
+     */
+    Value doSprintf(Ast.Call c) {
+        if (c.args.size() < 2) {
+            throw DsvizError.compile(c.line, c.col,
+                    "sprintf 需要至少两个参数：sprintf(目标缓冲区, \"格式串\", ...)",
+                    "写法：char buf[64]; sprintf(buf, \"x=%d\", x);");
+        }
+        Ast.Expr dstExpr = c.args.get(0);
+        Ast.Expr fmtExpr = c.args.get(1);
+        if (!(fmtExpr instanceof Ast.StrLit lit)) {
+            throw DsvizError.compile(fmtExpr.line, fmtExpr.col,
+                    "sprintf 的格式串必须是字符串字面量",
+                    "请直接写 \"x=%d\" 这样的字面量，不要用变量拼。");
+        }
+        LValue dstLv;
+        try {
+            dstLv = lvalue(dstExpr);
+        } catch (DsvizError e) {
+            throw DsvizError.compile(dstExpr.line, dstExpr.col,
+                    "sprintf 的第一个参数必须是 char 数组名或 char * 变量（要能写入的目标）",
+                    "写法：char buf[64]; sprintf(buf, ...); 或 char *p = malloc(64); sprintf(p, ...);");
+        }
+        CType dt = dstLv.type();
+        int addr;
+        int cap;
+        if (dt instanceof CType.Arr arr) {
+            if (!isCharType(arr.elem)) {
+                throw DsvizError.compile(dstExpr.line, dstExpr.col,
+                        "sprintf 的第一个参数必须是 char 数组或 char *（当前类型："
+                                + dt.display() + "）",
+                        "把缓冲区声明成 char buf[64]; 再传给 sprintf。");
+            }
+            addr = dstLv.addr();
+            cap = arr.len;
+        } else if (dt instanceof CType.Ptr ptr) {
+            if (!isCharType(ptr.base)) {
+                throw DsvizError.compile(dstExpr.line, dstExpr.col,
+                        "sprintf 的第一个参数必须是 char 数组或 char *（当前类型："
+                                + dt.display() + "）",
+                        "把缓冲区声明成 char buf[64]; 再传给 sprintf。");
+            }
+            addr = dstLv.get().asInt();
+            if (addr == 0) {
+                throw DsvizError.runtime(c.line, c.col,
+                        "sprintf 的目标指针是空指针（NULL），不能往里面写",
+                        "先让指针指向已分配的缓冲区：char *p = malloc(64); 或 p = buf;");
+            }
+            Mem.Block blk = mem.find(addr);
+            if (blk == null) {
+                throw DsvizError.runtime(c.line, c.col,
+                        "sprintf 的目标指针 " + hex(addr) + " 不在任何已分配的内存里",
+                        "先让指针指向已分配的缓冲区：char *p = malloc(64); 或 p = buf;");
+            }
+            cap = blk.end() - addr;
+        } else {
+            throw DsvizError.compile(dstExpr.line, dstExpr.col,
+                    "sprintf 的第一个参数必须是 char 数组或 char *（当前类型："
+                            + dt.display() + "）",
+                    "写法：char buf[64]; sprintf(buf, ...); 或 char *p = malloc(64); sprintf(p, ...);");
+        }
+        String body = formatAll(c, fmtExpr, lit.value, 2, "sprintf");
+        int need = body.length() + 1;
+        if (need > cap) {
+            throw DsvizError.runtime(c.line, c.col,
+                    "sprintf 目标缓冲区太小（需要 " + need + " 字节，只有 " + cap + "）",
+                    "把目标数组开大一点（例如 char buf[" + Math.max(need, 64)
+                            + "];），或者缩短要写入的内容。");
+        }
+        for (int k = 0; k < body.length(); k++) {
+            mem.writeByte(addr + k, (byte) body.charAt(k));
+        }
+        mem.writeByte(addr + body.length(), (byte) 0);
+        return Value.ofInt(body.length());
+    }
+
+    private static boolean isCharType(CType t) {
+        return t == CType.CHAR || (t != null && "char".equals(t.display()));
+    }
+
+    /**
+     * 按 C 的 {@code %[flags][width][.prec]conv} 把一个格式串格式化出来（{@code printf} 与
+     * {@code sprintf} 共用这一份）。
+     *
+     * @param argi0 第一个转换项对应的实参下标（printf 是 1，sprintf 是 2）
+     * @param fnName 报错文案里的函数名（{@code printf} / {@code sprintf}）
+     */
+    private String formatAll(Ast.Call c, Ast.Expr fmtExpr, String fmt, int argi0, String fnName) {
         StringBuilder sb = new StringBuilder();
-        int argi = 1;
+        int argi = argi0;
         int i = 0;
         while (i < fmt.length()) {
             char ch = fmt.charAt(i);
@@ -883,34 +980,33 @@ public final class Interpreter {
             if (i < fmt.length() && (fmt.charAt(i) == '*' || fmt.charAt(i) == 'l'
                     || fmt.charAt(i) == 'h')) {
                 throw DsvizError.compile(c.line, c.col,
-                        "printf 不支持 '*' 或长度修饰符（%*d / %ld）",
+                        fnName + " 不支持 '*' 或长度修饰符（%*d / %ld）",
                         "宽度请写成字面量（%5d），长度修饰符在 int 子集里不需要。");
             }
             if (i >= fmt.length()) {
-                throw DsvizError.compile(c.line, c.col, "printf 格式串以 % 结尾",
+                throw DsvizError.compile(c.line, c.col, fnName + " 格式串以 % 结尾",
                         "如果想输出百分号，请写 %%；格式符要写完整，例如 %d。");
             }
             char conv = fmt.charAt(i);
             i++;
             String body = formatOne(c, conv, argi, fmtExpr, left, zero, plus, space, width, prec,
-                    begin, i);
+                    begin, i, fnName);
             if (conv != '%') {
                 argi++;
             }
             sb.append(body);
         }
-        appendOutput(sb.toString());
-        return Value.ofInt(sb.length());
+        return sb.toString();
     }
 
     /** 格式化一个转换项。 */
     private String formatOne(Ast.Call c, char conv, int argi, Ast.Expr fmtExpr,
                              boolean left, boolean zero, boolean plus, boolean space,
-                             int width, int prec, int begin, int end) {
+                             int width, int prec, int begin, int end, String fnName) {
         if (conv == '%') {
             return "%";
         }
-        requireArg(c, argi, fmtExpr);
+        requireArg(c, argi, fmtExpr, fnName);
         Value v = eval(c.args.get(argi));
         switch (conv) {
             case 'd', 'i' -> {
@@ -967,7 +1063,7 @@ public final class Interpreter {
                 return pad(withSign, width, zero && !left ? '0' : ' ', left);
             }
             default -> throw DsvizError.compile(c.line, c.col,
-                    "printf 格式符 %" + conv + "（当前支持 d i u x X o c s f e g %）",
+                    fnName + " 格式符 %" + conv + "（当前支持 d i u x X o c s f e g %）",
                     "如果需要别的东西，请拆成多次 printf，用上面这些格式符拼出来。");
         }
     }
@@ -1025,6 +1121,26 @@ public final class Interpreter {
      * <p>每读入一个值发一帧（{@code Kind.SYSCALL}），note 形如 {@code 读入 x = 3}，
      * 这样"程序在等我输入"和"读到了什么"都能在时间轴上看到。
      */
+    /**
+     * 空白指令后面那个转换项的写法（{@code " %c"} 里的空白 → 提示 {@code "%c"}），
+     * 只用于交互输入条上「正在等什么」的文案；后面没有 {@code %} 时返回 {@code "空白"}。
+     */
+    private static String nextConvHint(String fmt, int from) {
+        int p = fmt.indexOf('%', from);
+        if (p < 0 || p + 1 >= fmt.length()) {
+            return "空白";
+        }
+        int q = p + 1;
+        while (q < fmt.length() && (fmt.charAt(q) == '*' || Character.isDigit(fmt.charAt(q))
+                || fmt.charAt(q) == 'l' || fmt.charAt(q) == 'h')) {
+            q++;
+        }
+        if (q < fmt.length()) {
+            return "%" + fmt.charAt(q);
+        }
+        return "空白";
+    }
+
     Value doScanf(Ast.Call c) {
         if (c.args.isEmpty()) {
             throw DsvizError.compile(c.line, c.col, "scanf 缺少格式串", null);
@@ -1041,6 +1157,19 @@ public final class Interpreter {
         int i = 0;
         while (i < fmt.length()) {
             char ch = fmt.charAt(i);
+            if (Character.isWhitespace(ch)) {
+                // C 语义（TASK-0023 §二-1）：格式串里的空白 = 读入并丢弃输入中的空白，
+                // 直到下一个非空白字符或 EOF。连续空白合并成一次指令，只等一次输入。
+                while (i < fmt.length() && Character.isWhitespace(fmt.charAt(i))) {
+                    i++;
+                }
+                final int hintFrom = i;
+                waitInput(() -> {
+                    input.skipWhitespace(nextConvHint(fmt, hintFrom), c.line);
+                    return "";
+                });
+                continue;
+            }
             if (ch != '%') {
                 i++;
                 continue;
@@ -1075,8 +1204,8 @@ public final class Interpreter {
             LValue lv = addressTarget(target);
             // %c 读“一个字符”（不跳空白），其余格式符读“一个记号”——与 C 的 stdin 语义一致
             String raw = conv == 'c'
-                    ? charToken(input.nextChar(c.line), c)
-                    : input.next("%" + conv, c.line);
+                    ? waitInput(() -> charToken(input.nextChar(c.line), c))
+                    : waitInput(() -> input.next("%" + conv, c.line));
             if (raw == null) {
                 break;
             }
@@ -1295,7 +1424,22 @@ public final class Interpreter {
      * 耗尽返回 {@code EOF(-1)}，让循环能正常结束。
      */
     Value doGetchar(Ast.Call c) {
-        return Value.ofInt(input.nextChar(c.line));
+        budget.pauseWall();
+        try {
+            return Value.ofInt(input.nextChar(c.line));
+        } finally {
+            budget.resumeWall();
+        }
+    }
+
+    /** 等输入（交互模式会阻塞）期间暂停墙钟计时：用户打字的时间不能算成代码"执行超时"。 */
+    private <T> T waitInput(java.util.function.Supplier<T> call) {
+        budget.pauseWall();
+        try {
+            return call.get();
+        } finally {
+            budget.resumeWall();
+        }
     }
 
     Value doPutchar(Ast.Call c) {
@@ -1333,10 +1477,10 @@ public final class Interpreter {
         return lvalue(e).addr();
     }
 
-    private void requireArg(Ast.Call c, int index, Ast.Expr fmt) {
+    private void requireArg(Ast.Call c, int index, Ast.Expr fmt, String fnName) {
         if (index >= c.args.size()) {
             throw DsvizError.compile(fmt.line, fmt.col,
-                    "printf 的格式串需要的参数比实际给的多",
+                    fnName + " 的格式串需要的参数比实际给的多",
                     "数一数格式串里的 %d/%c/%s/%f 个数。");
         }
     }

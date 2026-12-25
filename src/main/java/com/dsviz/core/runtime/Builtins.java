@@ -19,7 +19,7 @@ final class Builtins {
 
     /** 内建函数名（含 TASK-0005 扩充的输入/随机/字符串）。 */
     private static final java.util.Set<String> NAMES = java.util.Set.of(
-            "printf", "malloc", "free",
+            "printf", "sprintf", "malloc", "free",
             "scanf", "rand", "srand", "time",
             "strlen", "strcpy", "strcmp", "strcat", "memset",
             "getchar", "putchar",
@@ -32,6 +32,7 @@ final class Builtins {
     static Value call(Interpreter interp, String name, Ast.Call c) {
         return switch (name) {
             case "printf" -> interp.doPrintf(c);
+            case "sprintf" -> interp.doSprintf(c);
             case "malloc" -> interp.doMalloc(c);
             case "free" -> interp.doFree(c);
             case "scanf" -> interp.doScanf(c);
