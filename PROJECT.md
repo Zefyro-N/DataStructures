@@ -661,3 +661,17 @@ Owner 实际使用后判定"用不到" ⇒ 连根拔除（不是隐藏、不是�
 | 录制上限 | 上限常量不变（`MAX_EVENTS=20000`、`MAX_BYTES=64MB`、每帧 blocks 200）；`TraceRecorder.emit` 把 `BlockView` 在**跨帧池**里结构去重（record 深 equals），内容相同复用同一不可变实例；`estimate()` 改按「实际新增内容」计费：新块 64 + 每格 64，复用块只计 16；`vars/note/output` 照旧 |
 | 不丢输出 | `Driver.run` 用 `EventSink` 包装：每个 emit 的 `e.output()` 先累进独立 `StringBuilder stdoutAll` 再交给 recorder；`finish(recorder, err, entry, inject, fullStdout)` → `RunResult.stdout` 永远完整（截断只影响可回放帧；UI `⚠ truncationNote` 仍在） |
 | 实测 | `huffman-user.c` 模式 3：events **5149**（原 3930 被截）、`truncated=false`、9 个 `WPL =`、621 行与 gcc 逐字符一致、约 0.97 s；4 模式 gcc 差分 0 行差异；56 示例布局 diff 0 行；`sort-quick --perf` avg 见报告 |
+
+---
+
+## 32. 视图可读性：内存降噪 + 结构体数组表格 + 帧间 diff + 根标记正名（TASK-0027）
+
+| 项 | 内容 |
+|---|---|
+| `CellView.state` | `Interpreter.emit` 把本帧 `mem.takeMarks(true/false)` 存到 `curWrote/curRead`，快照期间（`cellOf`）按字节区间 `[addr, addr+t.size())` 与 marks 地址有交集判：写过 → `"swap"`；只读了 → `"active"`；否则 `"normal"`。**只改 state 取值**，不改 `Event` 形状；`cellOf` 各处（char/ptr/double/int/聚合）统一先算 state |
+| 表格模型（`ui.MemModel`，纯函数） | `analyze(Event)` → `Analysis(tables, cards, raw, hasStruct)`。`Table(base, fields, rows)`，`Row(index, addr, blockId, cells)`；两类来源：a) `role=struct` 且 `tag=Name[i]` 的 ≥2 行；b) `role=array` 且 cell 键为 `name[i].field` 的 ≥2 行（正则前先 `indexOf('.')` 快筛）。`structCards` = `role=struct`、≥2 简单字段、非数组元素的单结构体块；`rawBlocks` = 其余（含标量变量块/字符串字面量/普通数组）。`MemView` 按 `Event` 引用缓存分析结果（重绘不重算） |
+| 内存视图（`ui.MemView`） | 顶部 `表格 | 卡片` 切换（有表才出，默认表格，会话内保持）；栈区只显示 LOCAL，GLOBAL 折叠成「全局变量 N 个 ▸」（点击/`setGlobalsExpanded`）；局部胶囊按文字宽度自适应多行，最多 2 行，余下「…还有 N 个变量」；有结构体可读内容时 `rawBlocks` 折叠成「原始字节（N 块，M 字节）▸」；默认不画箭头，`highlightAddr != 0` 时只画「（选中块里的）它指出的 + 指向它的」并给目标描蓝框；表/卡片单元格按 `state` 上色（swap 粉/active 黄）；`changedCells` 叠金色 ●；点击：折叠行/切换 chip/单元格（`hitTest` 仅认当前实际绘制的格）；`lastCellRects` 键保持 `blockId:原名内下标` |
+| 帧间 diff（`ui.FrameDiff`，纯函数） | `compute(prev, cur)` → `Result(newNodes, newEdges, changedCells, changedVars)`；`edgeKey(from->to#kind)`、`cellKey(blockId@addr#k)`；prev 为 null / `cur.seq() <= prev.seq()` → EMPTY（首帧无 diff）；同 id 块且同序同键时逐格快路径比较，仅真变的格拼键。`MainApp.renderCurrent` 取 `player.at(index-1)` 作 prev → `logicView.setFrameDiff` / `memView.setFrameDiff` / `detail().setChangedVars`：LogicView 金圈 + ●（新结点）与金色虚线（新边）；MemView 金点；DetailView 变量行前 `● ` |
+| 根 Mark 正名（`LogicBuilder` 仅改 mark 文本） | pointer tree：`rootMarkName(cand.name())`（变量名；空→「根」）；index tree：`rootMarkName(varName) + "[" + root + "]"`（如 `HT[7]`、`HT[13]`，空→`根[7]`）；`treeByIndex` 增 `varName` 参数，`indexTreeAuto` 遍历 entrySet 取变量名。56 示例变化：`huffman` T→`HT[13]`、`ch05-huffman` T→`HT[7]`、`avl-rotate` T→`a`；其余 TREE 示例仍是 `T`（变量名即 T）。`LogicView.drawMarks` 绘制 token 截到 6 字符；`id/side` 不变 |
+| 测试更新 | `HuffmanTreeAndViewHintsTest` 根查找与 `TreeRootGuidanceTest.rootId()` 改为取首个 mark（不再硬编码 `"T"`）；新增 `ViewClarityTest` 11 条；278 → 289 |
+| 布局/性能 | 56 示例 `ProbeLayouts`（布局/结点/结构边/根 label）与基线 diff 0 行；`--perf` sort-quick 1051 帧 avg 0.17–0.18 ms（≤0.2；FrameDiff 0.009ms + MemModel 0.0115ms/帧） |

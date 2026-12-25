@@ -1809,9 +1809,13 @@ public final class Interpreter {
             st.add(new Event.StatView("比较", String.valueOf(cmps)));
             st.add(new Event.StatView("移动", String.valueOf(mem.arrayWrites)));
         }
+        this.curRead = read;
+        this.curWrote = wrote;
         Event e = new Event(seq, line, col, kind, snapshotFrames(), snapshotVars(),
                 snapshotBlocks(), note, out.isEmpty() ? "" : out,
                 st, 1, logic);
+        this.curRead = Set.of();
+        this.curWrote = Set.of();
         mem.setMarking(true);
         sink.emit(e);
     }
@@ -2032,37 +2036,59 @@ public final class Interpreter {
         out.add(cellOf(key, addr, t, ""));
     }
 
+    /**
+     * 本帧该地址区间的读写状态（TASK-0027 §二-2-4）：字节区间 [addr, addr+size) 与 marks 地址有交集即命中。
+     * 写过 → {@code swap}（红/粉）；只读过 → {@code active}（黄）；都没动 → {@code normal}。
+     * 仅换 {@code CellView.state} 的取值，不改 Event 形状。
+     */
+    private String cellState(int addr, CType t) {
+        int size = Math.max(1, t == null ? 4 : t.size());
+        int end = addr + size;
+        for (int m : curWrote) {
+            if (m >= addr && m < end) {
+                return "swap";
+            }
+        }
+        for (int m : curRead) {
+            if (m >= addr && m < end) {
+                return "active";
+            }
+        }
+        return "normal";
+    }
+
     private Event.CellView cellOf(String k, int addr, CType t, String flag) {
+        String st = cellState(addr, t);
         if (t instanceof CType.Struct || t instanceof CType.Arr) {
-            return new Event.CellView(k, hex(addr), idOf(addr), "normal", flag, addr);
+            return new Event.CellView(k, hex(addr), idOf(addr), st, flag, addr);
         }
         if (t == CType.CHAR) {
             int v = mem.readByte(addr);
             int u = v & 0xFF;
             if (u >= 0x80) {
                 // 非 ASCII 字节（UTF-8 多字节的一部分）：显示 xE4 这种十六进制角标，不渲染乱码
-                return new Event.CellView(k, String.valueOf(u), null, "normal",
+                return new Event.CellView(k, String.valueOf(u), null, st,
                         "x" + String.format("%02X", u), addr);
             }
-            return new Event.CellView(k, String.valueOf(v), null, "normal",
+            return new Event.CellView(k, String.valueOf(v), null, st,
                     flag.isEmpty() ? "'" + (char) v + "'" : flag, addr);
         }
         if (t == CType.DOUBLE || t == CType.FLOAT) {
-            return new Event.CellView(k, String.valueOf(mem.readDouble(addr)), null, "normal", flag, addr);
+            return new Event.CellView(k, String.valueOf(mem.readDouble(addr)), null, st, flag, addr);
         }
         int v = mem.readInt(addr);
         if (t instanceof CType.Ptr || t instanceof CType.Ref) {
             if (v == 0) {
-                return new Event.CellView(k, "NULL", null, "normal", flag, addr);
+                return new Event.CellView(k, "NULL", null, st, flag, addr);
             }
-            return new Event.CellView(k, hex(v), idOf(v), "normal", flag, addr);
+            return new Event.CellView(k, hex(v), idOf(v), st, flag, addr);
         }
         // 整型数组里存的是字符码时，把字符显示在角标上（ElemType=int 的教学友好处理）
         String extra = flag;
         if (v >= 32 && v < 127) {
             extra = (flag.isEmpty() ? "" : flag + " ") + "'" + (char) v + "'";
         }
-        return new Event.CellView(k, String.valueOf(v), null, "normal", extra, addr);
+        return new Event.CellView(k, String.valueOf(v), null, st, extra, addr);
     }
 
     /** 本次运行是否已经出现过 ≥2 结点的树（单结点"树"不显示，见 LogicBuilder.build）。 */
@@ -2074,6 +2100,9 @@ public final class Interpreter {
      * 演示中途从图突然变成表格比一直显示表格更糟，来回横跳更糟。
      */
     private final boolean[] distanceLock = {false};
+    /** 本帧的读/写 marks（TASK-0027：CellView.state = swap/active/normal 由此判定）。 */
+    private Set<Integer> curRead = Set.of();
+    private Set<Integer> curWrote = Set.of();
 
     private String idOf(int addr) {
         Mem.Block b = mem.find(addr);

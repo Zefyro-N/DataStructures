@@ -131,6 +131,17 @@ public final class LogicView extends Pane {
     /** 当前图是否为有向图（由引擎的 caption 指明）。 */
     private boolean directed;
 
+    /** 帧间变化（TASK-0027 §二-3）：本帧新增结点 id / 新增边（FrameDiff.edgeKey）。 */
+    private java.util.Set<String> diffNodes = java.util.Set.of();
+    private java.util.Set<String> diffEdges = java.util.Set.of();
+    private static final Color DIFF = Color.web("#E0A100");
+
+    /** 由 MainApp 在 render 前设置本帧相对上一帧的「新增结点 / 新增边」。 */
+    public void setFrameDiff(java.util.Set<String> newNodes, java.util.Set<String> newEdges) {
+        this.diffNodes = newNodes == null ? java.util.Set.of() : newNodes;
+        this.diffEdges = newEdges == null ? java.util.Set.of() : newEdges;
+    }
+
     public LogicView() {
         getChildren().add(canvas);
         canvas.widthProperty().bind(widthProperty());
@@ -218,6 +229,46 @@ public final class LogicView extends Pane {
             case BARS -> drawBars(g, L, w, h);
             case VLIST -> drawList(g, L, w, h, true);
             default -> drawList(g, L, w, h, false);
+        }
+        drawDiffOverlay(g, L);
+    }
+
+    /**
+     * 帧间变化叠加（TASK-0027 §二-3）：新增结点 → 金色外圈 + 左上角 ●；新增边 → 金色虚线。
+     * <b>叠加</b>在既有绘制之上：不改任何 state 颜色语义、不改布局坐标。
+     */
+    private void drawDiffOverlay(GraphicsContext g, Event.Logic L) {
+        if (diffNodes.isEmpty() && diffEdges.isEmpty()) {
+            return;
+        }
+        for (Event.Edge e : L.edges()) {
+            if (!diffEdges.contains(FrameDiff.edgeKey(e))) {
+                continue;
+            }
+            double[] s = hitRects.get(e.from());
+            double[] t = hitRects.get(e.to());
+            if (s == null || t == null) {
+                continue;
+            }
+            g.setStroke(DIFF);
+            g.setLineWidth(2.4);
+            g.setLineDashes(5, 4);
+            g.strokeLine(s[0] + s[2] / 2, s[1] + s[3] / 2, t[0] + t[2] / 2, t[1] + t[3] / 2);
+        }
+        g.setLineDashes();
+        for (Event.Node n : L.nodes()) {
+            if (!diffNodes.contains(n.id())) {
+                continue;
+            }
+            double[] p = hitRects.get(n.id());
+            if (p == null) {
+                continue;
+            }
+            g.setStroke(DIFF);
+            g.setLineWidth(2.4);
+            g.strokeRoundRect(p[0] - 3, p[1] - 3, p[2] + 6, p[3] + 6, 10, 10);
+            g.setFill(DIFF);
+            g.fillOval(p[0] - 5, p[1] - 5, 8, 8);
         }
     }
 
@@ -384,6 +435,11 @@ public final class LogicView extends Pane {
                 continue;
             }
             String side = m.side() == null ? "top" : m.side();
+            // 根标记正名后可能是 HT[13] / bithrtree 之类：绘制时 token 截到 6 字符（TASK-0027 §二-4-3）
+            String tok = m.text() == null ? "" : m.text();
+            if (tok.length() > 6) {
+                tok = tok.substring(0, 6);
+            }
             g.setFill(MARK);
             g.setStroke(MARK);
             g.setLineWidth(1.3);
@@ -392,12 +448,12 @@ public final class LogicView extends Pane {
                 double y0 = p[1] + p[3] + 3;
                 g.strokeLine(cx, y0, cx, y0 + 11);
                 arrowHead(g, cx, y0 + 11, 90);
-                g.fillText(m.text(), cx, y0 + 24);
+                g.fillText(tok, cx, y0 + 24);
             } else {
                 double y0 = p[1] - 3;
                 g.strokeLine(cx, y0 - 11, cx, y0);
                 arrowHead(g, cx, y0, 90);
-                g.fillText(m.text(), cx, y0 - 15);
+                g.fillText(tok, cx, y0 - 15);
             }
         }
     }

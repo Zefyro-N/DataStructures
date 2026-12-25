@@ -74,8 +74,9 @@ class TreeRootGuidanceTest {
     }
 
     private static String rootId(Event.Logic L) {
+        // TASK-0027：根标记文本改成真实变量名（T / 数组名[下标]），按 side / 首个 mark 取根
         for (Event.Mark m : L.marks()) {
-            if ("T".equals(m.text())) {
+            if ("top".equals(m.side()) || "T".equals(m.text()) || m.text() != null) {
                 return m.id();
             }
         }

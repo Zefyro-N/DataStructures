@@ -551,7 +551,7 @@ public final class LogicBuilder {
         int rootAddr = cand.addr;
         // 下标型树（TASK-0012 §二-2）：lchild/rchild 是 int 下标而不是指针。
         if (isIndexTree(st)) {
-            Event.Logic idx = treeByIndex(st, rootAddr, cand.hiAddr);
+            Event.Logic idx = treeByIndex(st, rootAddr, cand.hiAddr, cand.name());
             if (idx != null) {
                 return idx;
             }
@@ -572,7 +572,8 @@ public final class LogicBuilder {
             return Event.Logic.EMPTY;
         }
         highlight(nodes, cand.hiAddr);
-        marks.add(new Event.Mark(rootId, "T", "top"));
+        // 根标记正名（TASK-0027 §二-4）：写真实候选变量名（拿不到名字用「根」）
+        marks.add(new Event.Mark(rootId, rootMarkName(cand.name()), "top"));
         return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
                 "逻辑结构：" + T(Term.BINARY_TREE) + "（lchild / rchild 是父子关系的唯一来源）");
     }
@@ -735,6 +736,11 @@ public final class LogicBuilder {
         }
     }
 
+    /** 根标记文字（TASK-0027 §二-4）：真实变量名；拿不到名字回退「根」。 */
+    private static String rootMarkName(String name) {
+        return name == null || name.isBlank() ? "根" : name;
+    }
+
     private static boolean isRootLikeName(String name) {
         return name != null && ROOT_LIKE_NAMES.contains(name.toLowerCase(java.util.Locale.ROOT));
     }
@@ -785,7 +791,8 @@ public final class LogicBuilder {
     private Event.Logic indexTreeAuto() {
         // 外层帧优先（TASK-0013 §三-1）：递归/被调用函数里的同名形参不能遮住整棵树的根
         for (Map<String, LValue> scope : List.of(outerRoots, vars)) {
-            for (LValue lv : scope.values()) {
+            for (Map.Entry<String, LValue> en : scope.entrySet()) {
+                LValue lv = en.getValue();
                 CType.Struct st = asStructDeep(lv.type());
                 if (st == null || !isIndexTree(st)) {
                     continue;
@@ -794,7 +801,7 @@ public final class LogicBuilder {
                 if (base == 0) {
                     continue;               // 这一层还没拿到指针，换下一层
                 }
-                Event.Logic got = treeByIndex(st, base, baseOfCur(st));
+                Event.Logic got = treeByIndex(st, base, baseOfCur(st), en.getKey());
                 if (got != null) {
                     return got;
                 }
@@ -863,7 +870,7 @@ public final class LogicBuilder {
      *
      * @return 判不出（元素数 < 2、找不到根、结点数 < 2）时返回 {@code null}，由调用方退回指针型/块列表
      */
-    private Event.Logic treeByIndex(CType.Struct st, int base, int hiAddr) {
+    private Event.Logic treeByIndex(CType.Struct st, int base, int hiAddr, String varName) {
         if (base == 0) {
             return null;
         }
@@ -902,7 +909,8 @@ public final class LogicBuilder {
         if (rootId == null) {
             return null;
         }
-        marks.add(new Event.Mark(rootId, "T", "top"));
+        // 索引树没有名为 T 的变量：根标记写「数组变量名[根下标]」（拿不到数组名用「根[下标]」）
+        marks.add(new Event.Mark(rootId, rootMarkName(varName) + "[" + root + "]", "top"));
         return new Event.Logic(Event.Layout.TREE, nodes, edges, marks,
                 "逻辑结构：" + T(Term.BINARY_TREE_INDEXED) + Terms.colon()
                         + "lchild/rchild 存的是下标，0 表示空" + Terms.rparen());

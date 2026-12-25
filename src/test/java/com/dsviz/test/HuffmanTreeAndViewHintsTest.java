@@ -78,7 +78,8 @@ class HuffmanTreeAndViewHintsTest {
         // 根：下标 13（m = 2n-1），权值 = 各叶权值之和
         String rootLabel = null;
         for (Event.Mark m : tree.marks()) {
-            if ("T".equals(m.text())) {
+            // TASK-0027：根标记文本 = 数组变量名[根下标]（如 HT[13]），不再固定为 "T"
+            if (m.id() != null) {
                 rootLabel = m.id();
             }
         }

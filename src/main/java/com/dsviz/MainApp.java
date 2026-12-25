@@ -402,6 +402,26 @@ public class MainApp extends javafx.application.Application {
                         sampleBox.show();
                     }
                 });
+                case "mem-raw" -> javafx.application.Platform.runLater(() -> {
+                    if (memView != null) {
+                        memView.setRawExpanded(true);
+                    }
+                });
+                case "mem-globals" -> javafx.application.Platform.runLater(() -> {
+                    if (memView != null) {
+                        memView.setGlobalsExpanded(true);
+                    }
+                });
+                case "mem-cards" -> javafx.application.Platform.runLater(() -> {
+                    if (memView != null) {
+                        memView.setTableMode(false);
+                    }
+                });
+                case "mem-table" -> javafx.application.Platform.runLater(() -> {
+                    if (memView != null) {
+                        memView.setTableMode(true);
+                    }
+                });
                 case "open-diag" -> javafx.application.Platform.runLater(() -> {
                     if (diagMenu != null) {
                         diagMenu.show();
@@ -847,6 +867,8 @@ public class MainApp extends javafx.application.Application {
             }
             Event.BlockView b = blockAt(addr);
             int len = b == null ? 4 : b.size();
+            // 记忆选中态也在本视图上（B3 双向：点内存格 → 本格/块高亮 + 相关指针线 + 逻辑侧高亮）
+            memView.setHighlight(addr, len);
             logicView.setHighlightAddr(addr, len);
             if (sidePanel != null) {
                 sidePanel.selectDetail();
@@ -1784,6 +1806,14 @@ public class MainApp extends javafx.application.Application {
             logicView.clearSelection();
             memView.clearHighlight();
             lastSeq = e.seq();
+        }
+        // 帧间变化（TASK-0027 §二-3）：当前帧 vs 上一条 Event（步进/回退/跳帧都按新的上一帧重算）
+        Event prev = player.index() > 0 ? player.at(player.index() - 1) : null;
+        com.dsviz.ui.FrameDiff.Result diff = com.dsviz.ui.FrameDiff.compute(prev, e);
+        logicView.setFrameDiff(diff.newNodes(), diff.newEdges());
+        memView.setFrameDiff(diff.changedCells());
+        if (sidePanel != null) {
+            sidePanel.detail().setChangedVars(diff.changedVars());
         }
         logicView.render(e);
         memView.render(e);

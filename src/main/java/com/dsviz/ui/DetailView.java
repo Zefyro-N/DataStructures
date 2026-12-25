@@ -31,6 +31,12 @@ public final class DetailView extends BorderPane {
     private final Label counts = new Label("");
     private final ListView<String> vars = new ListView<>();
     private final ListView<String> issues = new ListView<>();
+    /** 帧间值变化的变量名（TASK-0027 §二-3-4）：行前加 ●。 */
+    private java.util.Set<String> changedVars = java.util.Set.of();
+
+    public void setChangedVars(java.util.Set<String> names) {
+        this.changedVars = names == null ? java.util.Set.of() : names;
+    }
 
     public DetailView() {
         frameLine.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #243447;");
@@ -90,7 +96,8 @@ public final class DetailView extends BorderPane {
 
         List<String> lines = new ArrayList<>();
         for (Event.VarView v : e.vars()) {
-            lines.add(String.format("%-14s %-10s %-14s %s  [%s]",
+            String mark = changedVars.contains(v.name()) ? "● " : "  ";
+            lines.add(mark + String.format("%-14s %-10s %-14s %s  [%s]",
                     v.name(), v.type(), oneLine(v.value()),
                     String.format("0x%04X", v.addr()), v.scope()));
         }
