@@ -71,6 +71,7 @@ java -jar target\dist\DSViz.jar
 `scanf`（**交互** / **预填**两种模式；格式符 `%d %u %x %o %c %s %f` + 宽度 + 格式串空白 = 跳过输入空白；`%c` 不带空白不跳）、`getchar`、`putchar`、`string.h` 五个函数、`ctype.h` 七个函数、`malloc`/`free`（模拟堆，确定性地址）、`exit(int)`（**立即正常结束整个程序**：发一条「调用 exit(n)，程序结束」帧，不产生错误）；
 `rand()`/`srand()`（**默认种子 1**，同一示例每次跑结果一样）、`time(NULL)` 常量；
 白名单头文件（静默忽略，内容内置）：`stdio.h` `stdlib.h` `string.h` `math.h` `stddef.h` `stdbool.h` `time.h` `ctype.h` `limits.h`；预置宏 `INT_MAX=2147483647` `INT_MIN=-2147483648` `UINT_MAX=4294967295`（32 位 `int`，`limits.h` 可不写）。
+字符串字面量按 **UTF-8 字节**存入 `char` 内存（`char s[]="中文"` ⇒ `sizeof(s)=7`、`strlen(s)=6`、`s[0]=0xE4`；`%s` 按字节读到 NUL 再解码输出；`strcpy/strcat/strcmp` 按字节，`strcmp` 比无符号字节；`scanf("%s")` 写入 UTF-8 字节）；多字节字符常量 `'中'` 不支持（清楚报错）。
 
 **不支持**（会给出准确原因 + 可照抄的改写建议，不是"语法错误"糊过去）：
 - 输入类（判 **② 需少量适配**）：`gets`、`fgets`、`sscanf`、`getline`、`getch`/`getche`、`scanf` 的扫描集 `%[…]` —— 每条都给「读一个单词 `scanf("%s", buf)` / 读一整行 `getchar` 循环」这类改法；
@@ -194,3 +195,4 @@ Compress-Archive dist\StructView\* dist\StructView-portable-0.1.0-win64.zip
 | 交互输入修通 | `scanf` 格式空白语义、`sprintf`、「手动输入（忽略示例预填）」开关、粘贴不再沿用旧示例预填、每次等待都弹输入条、等输入不计入 3 s 超时上限、示例下拉显示中文名 |
 | 线索树与引导 | 线索树按结构选真根（全局游标 `pre` 不再抢根）、孤立结点不重叠（`treeLayout` 纯函数）、线索虚线可见（`thread` 边）、不支持输入函数（`gets/fgets/sscanf/getline/getch/scanf %[...]`）给准确原因 + 可照抄改法 |
 | limits 与 exit | 支持 `#include <limits.h>` + 预置 `INT_MAX/INT_MIN/UINT_MAX`（32 位）；支持 `exit(status)`（立即正常结束整个程序，非错误） |
+| UTF-8 与录制预算 | 非 ASCII 字符串字面量按 UTF-8 字节（`%s` 解码输出、`strlen/sizeof/strcmp/scanf %s` 按字节）；录制上限 64 MB 改为按实际新增内容计（跨帧共享相同内存块快照）——哈夫曼 9 组用例 5149 帧不再被截断，且截断时 `RunResult.stdout` 仍完整 |

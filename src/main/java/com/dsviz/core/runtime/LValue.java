@@ -74,8 +74,22 @@ public interface LValue {
             if (type instanceof CType.Struct || type instanceof CType.Arr) {
                 // 聚合赋值 = 按字节拷贝
                 int srcAddr = (int) v.bits;
-                mem.writeBytes(addr, mem.readBytes(srcAddr, Math.min(type.size(), v.type.size())),
-                        Math.min(type.size(), v.type.size()));
+                if (v.type instanceof CType.Arr || v.type instanceof CType.Struct) {
+                    int len = Math.min(type.size(), v.type.size());
+                    mem.writeBytes(addr, mem.readBytes(srcAddr, len), len);
+                    return;
+                }
+                // 从指针（字符串字面量 / 内存块）拷进数组：按源块的可用字节数，
+                // 余下清零（C 的 char s[20] = "中文"; 其余补 '\0'，TASK-0026）
+                Mem.Block sb = mem.find(srcAddr);
+                int avail = sb == null ? 0 : Math.max(0, sb.end() - srcAddr);
+                int len = Math.min(type.size(), avail);
+                if (len < type.size()) {
+                    mem.writeBytes(addr + len, new byte[type.size() - len], type.size() - len);
+                }
+                if (len > 0) {
+                    mem.writeBytes(addr, mem.readBytes(srcAddr, len), len);
+                }
                 return;
             }
             if (type == CType.DOUBLE || type == CType.FLOAT) {

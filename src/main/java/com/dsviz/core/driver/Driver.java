@@ -158,7 +158,16 @@ public final class Driver {
                     injectPreamble ? PREAMBLE_LINES : 0);
         }
 
-        Interpreter interp = new Interpreter(new Budget(), recorder, PREAMBLE);
+        // 完整 stdout 独立于录制（TASK-0026）：即使录制被帧数/字节上限截断，
+        // 程序的全部输出仍逐段收齐（不再从 events 反推、截断即丢尾）。
+        final StringBuilder stdoutAll = new StringBuilder();
+        com.dsviz.core.event.EventSink sink = e -> {
+            if (e.output() != null && !e.output().isEmpty()) {
+                stdoutAll.append(e.output());
+            }
+            recorder.emit(e);
+        };
+        Interpreter interp = new Interpreter(new Budget(), sink, PREAMBLE);
         interp.strictBounds = strictBounds;
         if (cfg != null) {
             interp.configureDirected(cfg.viewDirected);
@@ -186,20 +195,20 @@ public final class Driver {
             interp.invoke(entry, args);
         } catch (DsvizError e) {
             interp.reportError(e);
-            return finish(recorder, e, entry, injectPreamble);
+            return finish(recorder, e, entry, injectPreamble, stdoutAll.toString());
         } catch (StackOverflowError so) {
             DsvizError e = DsvizError.runtime(0, 0,
                     "递归太深，解释器自身栈溢出（已中止）", "减少递归深度或检查 base case。");
             interp.reportError(e);
-            return finish(recorder, e, entry, injectPreamble);
+            return finish(recorder, e, entry, injectPreamble, stdoutAll.toString());
         } catch (RuntimeException e) {
             DsvizError err = DsvizError.runtime(0, 0,
                     "解释器内部错误：" + e.getClass().getSimpleName() + " " + e.getMessage(),
                     "这是引擎缺陷，请把这段代码与错误信息反馈给开发者。");
             interp.reportError(err);
-            return finish(recorder, err, entry, injectPreamble);
+            return finish(recorder, err, entry, injectPreamble, stdoutAll.toString());
         }
-        return finish(recorder, null, entry, injectPreamble);
+        return finish(recorder, null, entry, injectPreamble, stdoutAll.toString());
     }
 
     /** 没有交互源时：用启动配置里的预填数据；连预填都没有，就明确报"没给输入"。 */
@@ -225,16 +234,9 @@ public final class Driver {
     }
 
     private static RunResult finish(TraceRecorder recorder, DsvizError error, String entry,
-                                    boolean injectPreamble) {
-        StringBuilder stdout = new StringBuilder();
-        for (Event e : recorder.events()) {
-            String out = e.output();
-            if (out != null && !out.isEmpty()) {
-                stdout.append(out);
-            }
-        }
+                                    boolean injectPreamble, String fullStdout) {
         return new RunResult(recorder.events(), error, recorder.truncated(),
-                recorder.truncationNote(), recorder.deduped(), stdout.toString(), entry,
+                recorder.truncationNote(), recorder.deduped(), fullStdout, entry,
                 injectPreamble ? PREAMBLE_LINES : 0);
     }
 

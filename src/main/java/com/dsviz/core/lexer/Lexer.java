@@ -258,6 +258,11 @@ public final class Lexer {
             throw DsvizError.compile(l, c0, "字符常量没有闭合", "补上结束的 '。");
         }
         advance();
+        if (value > 0xFF) {
+            throw DsvizError.unsupported(l, c0,
+                            "多字节字符常量 '" + new String(Character.toChars(value)) + "'")
+                    .withHint("本工具只支持单字节字符 0..255；中文字符请写成字符串 \"中\"（按 UTF-8 字节存入 char 数组）。");
+        }
         return Token.charLit("'", value, l, c0);
     }
 

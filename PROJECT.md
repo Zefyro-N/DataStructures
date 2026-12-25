@@ -646,3 +646,18 @@ Owner 实际使用后判定"用不到" ⇒ 连根拔除（不是隐藏、不是�
 | `exit(status)` | `Builtins.NAMES` + `TypeChecker.BUILTINS` 转正；`CodeSniffer.BANNED_FN` 与 `TypeChecker.BANNED` 去掉 `exit`。`Interpreter.doExit`：`eval(status)` → `emit(Kind.SYSCALL, "调用 exit(n)，程序结束")` → 抛私有 `ExitSignal(status)`（无栈、无 `DsvizError`）；`invoke()` 捕获 `ExitSignal` 返回 `Value.ofInt(status)` ⇒ 程序正常结束、后续语句/调用一条不执行、不发 RETURN 帧；`Event` 契约零改动 |
 | 与 return 的区别 | `return` 只结束当前函数（RETURN 帧、回调用者）；`exit` 结束整个程序（不返回调用者） |
 | 验证 | `LimitsAndExitTest` 6 条（limits 值/白名单/exit(1)/exit(0)+子函数 exit(2)/三档判定/Owner `huffman-user.c` 原样 4 模式：1→542 帧 WPL=35、4→537/190000、2→386/21、3→3930 帧）；257 → 263 |
+
+---
+
+## 31. UTF-8 字符串字面量 + 录制上限（TASK-0026）
+
+| 项 | 内容 |
+|---|---|
+| UTF-8 字节 | 字符串字面量写入 `char` 内存一律按 UTF-8（`internString`：`getBytes(UTF_8)`，块大小 = 字节数+1）；`Parser.inferUnsizedLength` 按 UTF-8 字节+1 推 `char s[]` 长度；`sizeof("中文")` 在 `Interpreter` 直接按字面量字节+1；`char s[20] = "中文"` 走 `coerce` 保留 Ptr 源类型 + `LValue.Cell.set` 按源块可用字节拷贝并补零（旧实现按目标 20 字节 readBytes 跨块 → 全 0，ASCII 也中招） |
+| 输出/字符串函数 | `%s`：先读字节（`readCBytes`）→ 精度/宽度按字节 → `new String(raw, UTF_8)`；`sprintf` 写回按 UTF-8 字节、容量/返回值均按字节；`strlen`=字节数；`strcpy/strcat` 字节拷贝；`strcmp` 无符号字节比较（返回真实差） |
+| 输入 | `InputSource.Prefilled/Interactive` 的流改为 **UTF-8 字节**（`nextChar` 返回 0..255 单字节 ⇒ `%c`/`getchar` 对中文首字节 = 0xE4）；`next()` 取非空白字节段再按 UTF-8 解码成记号；`scanf("%s")` 按 UTF-8 字节写入并检查 字节数+1 ≤ 数组长 |
+| 字符常量 | `Lexer.charLit`：值 > 0xFF → `DsvizError.unsupported`「多字节字符常量 '中'」+ hint（改成字符串 `"中"`） |
+| MemView | `cellOf`：`char` 字节 ≥ 0x80 显示数值 `228` + 角标 `xE4`（不再把负 byte 当字符打印成乱码） |
+| 录制上限 | 上限常量不变（`MAX_EVENTS=20000`、`MAX_BYTES=64MB`、每帧 blocks 200）；`TraceRecorder.emit` 把 `BlockView` 在**跨帧池**里结构去重（record 深 equals），内容相同复用同一不可变实例；`estimate()` 改按「实际新增内容」计费：新块 64 + 每格 64，复用块只计 16；`vars/note/output` 照旧 |
+| 不丢输出 | `Driver.run` 用 `EventSink` 包装：每个 emit 的 `e.output()` 先累进独立 `StringBuilder stdoutAll` 再交给 recorder；`finish(recorder, err, entry, inject, fullStdout)` → `RunResult.stdout` 永远完整（截断只影响可回放帧；UI `⚠ truncationNote` 仍在） |
+| 实测 | `huffman-user.c` 模式 3：events **5149**（原 3930 被截）、`truncated=false`、9 个 `WPL =`、621 行与 gcc 逐字符一致、约 0.97 s；4 模式 gcc 差分 0 行差异；56 示例布局 diff 0 行；`sort-quick --perf` avg 见报告 |

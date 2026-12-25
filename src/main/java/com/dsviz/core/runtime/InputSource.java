@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.nio.charset.StandardCharsets;
 
 /**
  * {@code scanf} / {@code getchar} 的数据来源（TASK-0005 §三-1、TASK-0006 §三-3）。
@@ -66,14 +67,22 @@ public interface InputSource {
     default void close() {
     }
 
-    /** 启动配置里预填的数据：一整段文本 + 游标。 */
+    /**
+     * 启动配置里预填的数据：一整段文本 + 游标。
+     *
+     * <p>TASK-0026：流是 <b>UTF-8 字节流</b>（与 C 的 stdin 字节流一致）：
+     * {@code nextChar} 返回 0..255 的单字节（所以 {@code %c}/getchar 对中文输入读到 0xE4 等首字节），
+     * {@code next} 取一段非空白字节再按 UTF-8 解码成记号（{%s} 再按 UTF-8 写回内存）。
+     */
     final class Prefilled implements InputSource {
 
         private final String text;
+        private final byte[] data;
         private int pos;
 
         private Prefilled(String text) {
             this.text = text == null ? "" : text;
+            this.data = this.text.getBytes(StandardCharsets.UTF_8);
         }
 
         /** {@code "input": ["1","30"]} —— 各项按空格拼成一条流。 */
@@ -90,35 +99,40 @@ public interface InputSource {
             return text.isBlank();
         }
 
+        /** ASCII 空白（空格 / \t / \n / \r / \f / \v）—— 与 C 的 isspace 一致。 */
+        private static boolean isWs(int b) {
+            return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == 0x0B;
+        }
+
         @Override
         public String next(String what, int line) {
-            while (pos < text.length() && Character.isWhitespace(text.charAt(pos))) {
+            while (pos < data.length && isWs(data[pos] & 0xFF)) {
                 pos++;
             }
-            if (pos >= text.length()) {
+            if (pos >= data.length) {
                 throw DsvizError.runtime(line, 1,
                         "第 " + line + " 行：程序还需要输入（" + what + "），但预填数据已用完",
                         "在启动配置里补足 \"input\"（或 \"inputText\"），也可以改用交互模式手动输入。");
             }
             int start = pos;
-            while (pos < text.length() && !Character.isWhitespace(text.charAt(pos))) {
+            while (pos < data.length && !isWs(data[pos] & 0xFF)) {
                 pos++;
             }
-            return text.substring(start, pos);
+            return new String(data, start, pos - start, StandardCharsets.UTF_8);
         }
 
         @Override
         public int nextChar(int line) {
-            if (pos >= text.length()) {
+            if (pos >= data.length) {
                 return -1;                     // EOF：让 while ((c=getchar()) != EOF) 正常结束
             }
-            return text.charAt(pos++);
+            return data[pos++] & 0xFF;
         }
 
         /** 格式串空白：游标越过文本里的空白（到下一个非空白或文本尾）。 */
         @Override
         public void skipWhitespace(String what, int line) {
-            while (pos < text.length() && Character.isWhitespace(text.charAt(pos))) {
+            while (pos < data.length && isWs(data[pos] & 0xFF)) {
                 pos++;
             }
         }
@@ -128,7 +142,12 @@ public interface InputSource {
     final class Interactive implements InputSource {
 
         private final BlockingQueue<String> queue = new LinkedBlockingQueue<>();
-        private final Deque<Character> buffer = new ArrayDeque<>();
+        /** TASK-0026：缓冲的是 UTF-8 字节（不是 Java char），%c/getchar 才能逐字节读。 */
+        private final Deque<Byte> buffer = new ArrayDeque<>();
+
+        private static boolean isWs(int b) {
+            return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == 0x0B;
+        }
         private volatile boolean aborted;
         private volatile boolean closed;
         private volatile Runnable onWaiting;
@@ -202,10 +221,10 @@ public interface InputSource {
                     // 注意：**不能**把 onWaiting 清成 null（TASK-0023 修）——
                     // 它是一次性回调的写法，第 2 次等待输入时 UI 就再也收不到通知，
                     // 输入条永远不出现，程序看起来卡死。每次 fill 都要通知。
-                    for (char c : v.toCharArray()) {
-                        buffer.add(c);
+                    for (byte b : v.getBytes(StandardCharsets.UTF_8)) {
+                        buffer.add(b);
                     }
-                    buffer.add('\n');
+                    buffer.add((byte) '\n');
                     return;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -217,19 +236,19 @@ public interface InputSource {
         @Override
         public String next(String what, int line) {
             while (true) {
-                while (!buffer.isEmpty() && Character.isWhitespace(buffer.peek())) {
+                while (!buffer.isEmpty() && isWs(buffer.peek() & 0xFF)) {
                     buffer.poll();
                 }
                 if (buffer.isEmpty()) {
                     fill(what, line);
                     continue;
                 }
-                StringBuilder sb = new StringBuilder();
-                while (!buffer.isEmpty() && !Character.isWhitespace(buffer.peek())) {
-                    sb.append(buffer.poll());
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                while (!buffer.isEmpty() && !isWs(buffer.peek() & 0xFF)) {
+                    bos.write(buffer.poll() & 0xFF);
                 }
-                if (sb.length() > 0) {
-                    return sb.toString();
+                if (bos.size() > 0) {
+                    return new String(bos.toByteArray(), StandardCharsets.UTF_8);
                 }
             }
         }
@@ -239,8 +258,8 @@ public interface InputSource {
             if (buffer.isEmpty()) {
                 fill("getchar()", line);
             }
-            Character c = buffer.poll();
-            return c == null ? -1 : c;
+            Byte c = buffer.poll();
+            return c == null ? -1 : (c & 0xFF);
         }
 
         /**
@@ -253,7 +272,7 @@ public interface InputSource {
                 if (aborted) {
                     throw DsvizError.runtime(line, 1, "已中止", null);
                 }
-                while (!buffer.isEmpty() && Character.isWhitespace(buffer.peek())) {
+                while (!buffer.isEmpty() && isWs(buffer.peek() & 0xFF)) {
                     buffer.poll();
                 }
                 if (!buffer.isEmpty()) {

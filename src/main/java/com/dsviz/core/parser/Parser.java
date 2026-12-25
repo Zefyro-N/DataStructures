@@ -545,7 +545,8 @@ public final class Parser {
             }
             len = il.items.size();
         } else if (init instanceof Ast.StrLit sl) {
-            len = sl.value.length() + 1;          // 含结尾的 '\0'
+            // UTF-8 字节数 + 结尾的 '\0'（TASK-0026：中文一个字 3 字节）
+            len = sl.value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1;
         } else if (init == null) {
             throw DsvizError.compile(at.line(), at.col(),
                     "数组 '" + name + "' 既没有长度也没有初值",

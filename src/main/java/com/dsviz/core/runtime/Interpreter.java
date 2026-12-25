@@ -653,6 +653,11 @@ public final class Interpreter {
             return coerce(v, c.target);
         }
         if (e instanceof Ast.Sizeof sz) {
+            if (sz.target == null && sz.value instanceof Ast.StrLit sl
+                    && sz.value.type instanceof CType.Ptr) {
+                // C 语义：sizeof("中文") 是数组长度 = UTF-8 字节数 + '\0'（不是指针 4 字节）
+                return Value.ofInt(sl.value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1);
+            }
             CType t = sz.target != null ? sz.target : sz.value.type;
             if (t == null) {
                 throw DsvizError.compile(sz.line, sz.col, "sizeof 无法确定类型", null);
@@ -917,18 +922,20 @@ public final class Interpreter {
                     "写法：char buf[64]; sprintf(buf, ...); 或 char *p = malloc(64); sprintf(p, ...);");
         }
         String body = formatAll(c, fmtExpr, lit.value, 2, "sprintf");
-        int need = body.length() + 1;
+        // TASK-0026：写入 char 内存按 UTF-8 字节（长度/容量/返回值都按字节算）
+        byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        int need = bytes.length + 1;
         if (need > cap) {
             throw DsvizError.runtime(c.line, c.col,
                     "sprintf 目标缓冲区太小（需要 " + need + " 字节，只有 " + cap + "）",
                     "把目标数组开大一点（例如 char buf[" + Math.max(need, 64)
                             + "];），或者缩短要写入的内容。");
         }
-        for (int k = 0; k < body.length(); k++) {
-            mem.writeByte(addr + k, (byte) body.charAt(k));
+        for (int k = 0; k < bytes.length; k++) {
+            mem.writeByte(addr + k, bytes[k]);
         }
-        mem.writeByte(addr + body.length(), (byte) 0);
-        return Value.ofInt(body.length());
+        mem.writeByte(addr + bytes.length, (byte) 0);
+        return Value.ofInt(bytes.length);
     }
 
     private static boolean isCharType(CType t) {
@@ -1055,11 +1062,18 @@ public final class Interpreter {
                 return pad(String.valueOf((char) v.asInt()), width, ' ', left);
             }
             case 's' -> {
-                String str = readCString(v.asInt());
-                if (prec >= 0 && str.length() > prec) {
-                    str = str.substring(0, prec);
+                // %s：先按字节读（到 NUL），精度/宽度按字节算（C 语义），再按 UTF-8 解码输出
+                byte[] raw = readCBytes(v.asInt());
+                if (prec >= 0 && raw.length > prec) {
+                    raw = java.util.Arrays.copyOf(raw, prec);
                 }
-                return pad(str, width, ' ', left);
+                String str = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+                int padN = width - raw.length;
+                if (padN <= 0) {
+                    return str;
+                }
+                String spaces = " ".repeat(padN);
+                return left ? str + spaces : spaces + str;
             }
             case 'f', 'e', 'E', 'g', 'G' -> {
                 double dv = v.asDouble();
@@ -1284,15 +1298,17 @@ public final class Interpreter {
             }
             case 's' -> {
                 int addr = t instanceof CType.Arr ? lv.addr() : lv.get().asInt();
-                if (t instanceof CType.Arr a && raw.length() + 1 > a.len) {
+                byte[] bytes = raw.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (t instanceof CType.Arr a && bytes.length + 1 > a.len) {
                     throw DsvizError.runtime(c.line, c.col,
-                            "读入的字符串比目标数组长（" + raw.length() + " > " + (a.len - 1) + "）",
+                            "读入的字符串比目标数组长（需要 " + (bytes.length + 1)
+                                    + " 字节，数组只有 " + a.len + "）",
                             "把数组开大一点，或者输入短一些。");
                 }
-                for (int k = 0; k < raw.length(); k++) {
-                    mem.writeByte(addr + k, (byte) raw.charAt(k));
+                for (int k = 0; k < bytes.length; k++) {
+                    mem.writeByte(addr + k, bytes[k]);
                 }
-                mem.writeByte(addr + raw.length(), (byte) 0);
+                mem.writeByte(addr + bytes.length, (byte) 0);
                 return nameOf(lv) + " = \"" + raw + "\"";
             }
             case 'f', 'e', 'g' -> {
@@ -1366,37 +1382,44 @@ public final class Interpreter {
 
     Value doStrlen(Ast.Call c) {
         int addr = argAddr(c, 0, "strlen");
-        return Value.ofInt(readCString(addr).length());
+        return Value.ofInt(readCBytes(addr).length);       // 字节数（UTF-8：中文一个字 3 字节）
     }
 
     Value doStrcpy(Ast.Call c) {
         int dst = argAddr(c, 0, "strcpy");
         int src = argAddr(c, 1, "strcpy");
-        String text = readCString(src);
-        for (int i = 0; i < text.length(); i++) {
-            mem.writeByte(dst + i, (byte) text.charAt(i));
+        byte[] bytes = readCBytes(src);
+        for (int i = 0; i < bytes.length; i++) {
+            mem.writeByte(dst + i, bytes[i]);
         }
-        mem.writeByte(dst + text.length(), (byte) 0);
+        mem.writeByte(dst + bytes.length, (byte) 0);
         return Value.ofInt(dst);
     }
 
     Value doStrcat(Ast.Call c) {
         int dst = argAddr(c, 0, "strcat");
         int src = argAddr(c, 1, "strcat");
-        String a = readCString(dst);
-        String b = readCString(src);
-        for (int i = 0; i < b.length(); i++) {
-            mem.writeByte(dst + a.length() + i, (byte) b.charAt(i));
+        byte[] a = readCBytes(dst);
+        byte[] b = readCBytes(src);
+        for (int i = 0; i < b.length; i++) {
+            mem.writeByte(dst + a.length + i, b[i]);
         }
-        mem.writeByte(dst + a.length() + b.length(), (byte) 0);
+        mem.writeByte(dst + a.length + b.length, (byte) 0);
         return Value.ofInt(dst);
     }
 
     Value doStrcmp(Ast.Call c) {
-        String a = readCString(argAddr(c, 0, "strcmp"));
-        String b = readCString(argAddr(c, 1, "strcmp"));
-        int cmp = Integer.compare(a.compareTo(b), 0);
-        return Value.ofInt(Integer.signum(a.compareTo(b)));
+        // 按无符号字节逐字节比较（与 gcc 一致；UTF-8 字节串也照字节比）
+        byte[] a = readCBytes(argAddr(c, 0, "strcmp"));
+        byte[] b = readCBytes(argAddr(c, 1, "strcmp"));
+        int n = Math.min(a.length, b.length);
+        for (int i = 0; i < n; i++) {
+            int d = (a[i] & 0xFF) - (b[i] & 0xFF);
+            if (d != 0) {
+                return Value.ofInt(d);
+            }
+        }
+        return Value.ofInt(Integer.compare(a.length, b.length));
     }
 
     Value doMemset(Ast.Call c) {
@@ -1502,16 +1525,26 @@ public final class Interpreter {
         }
     }
 
-    private String readCString(int addr) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 4096; i++) {
-            byte b = mem.readByte(addr + i);
+    /**
+     * 读 C 字符串的原始字节（直到 NUL；上限 4096 字节）。
+     * <p>TASK-0026：字符串在内存里就是 UTF-8 字节；strlen/strcpy/strcat/strcmp/%s 都基于它。
+     */
+    private byte[] readCBytes(int addr) {
+        byte[] tmp = new byte[4096];
+        int n = 0;
+        while (n < tmp.length) {
+            byte b = mem.readByte(addr + n);
             if (b == 0) {
                 break;
             }
-            sb.append((char) (b & 0xFF));
+            tmp[n++] = b;
         }
-        return sb.toString();
+        return java.util.Arrays.copyOf(tmp, n);
+    }
+
+    /** 读 C 字符串并按 UTF-8 解码（%s 输出 / 展示用；与 gcc 输出逐字符一致）。 */
+    private String readCString(int addr) {
+        return new String(readCBytes(addr), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     Value doMalloc(Ast.Call c) {
@@ -1553,11 +1586,14 @@ public final class Interpreter {
     }
 
     private int internString(String s) {
-        Mem.Block b = mem.allocGlobal(s.length() + 1, new CType.Arr(CType.CHAR, s.length() + 1), "字符串字面量");
-        for (int i = 0; i < s.length(); i++) {
-            mem.writeByte(b.addr + i, (byte) s.charAt(i));
+        // TASK-0026：字符串字面量按 UTF-8 字节写入 char 内存（中文 3 字节 + '\0'）
+        byte[] bytes = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Mem.Block b = mem.allocGlobal(bytes.length + 1,
+                new CType.Arr(CType.CHAR, bytes.length + 1), "字符串字面量");
+        for (int i = 0; i < bytes.length; i++) {
+            mem.writeByte(b.addr + i, bytes[i]);
         }
-        mem.writeByte(b.addr + s.length(), (byte) 0);
+        mem.writeByte(b.addr + bytes.length, (byte) 0);
         return b.addr;
     }
 
@@ -1726,6 +1762,11 @@ public final class Interpreter {
         }
         if (target instanceof CType.Ptr || target instanceof CType.Arr) {
             if (v.type instanceof CType.Ptr || v.type instanceof CType.Arr) {
+                if (target instanceof CType.Arr && v.type instanceof CType.Ptr) {
+                    // 字符串字面量 → char 数组初始化：保留"源是指针"的类型，
+                    // 让 LValue.set 按源块可用字节拷贝并补零（TASK-0026：char s[20] = "中文";）
+                    return v;
+                }
                 return v.asType(target);
             }
             return Value.ofPtr(target.pointee(), v.asInt()).asType(target);
@@ -1997,6 +2038,12 @@ public final class Interpreter {
         }
         if (t == CType.CHAR) {
             int v = mem.readByte(addr);
+            int u = v & 0xFF;
+            if (u >= 0x80) {
+                // 非 ASCII 字节（UTF-8 多字节的一部分）：显示 xE4 这种十六进制角标，不渲染乱码
+                return new Event.CellView(k, String.valueOf(u), null, "normal",
+                        "x" + String.format("%02X", u), addr);
+            }
             return new Event.CellView(k, String.valueOf(v), null, "normal",
                     flag.isEmpty() ? "'" + (char) v + "'" : flag, addr);
         }
