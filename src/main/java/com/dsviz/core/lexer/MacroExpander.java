@@ -17,7 +17,7 @@ import java.util.Set;
  *
  * <p>设计（DESIGN §8.1.2）：
  * <ul>
- *   <li>白名单头 {@code stdio.h/stdlib.h/string.h/math.h} —— <b>静默忽略</b>（本工具内置提供）</li>
+ *   <li>白名单头 {@code stdio.h/stdlib.h/string.h/math.h/limits.h/...} —— <b>静默忽略</b>（本工具内置提供）</li>
  *   <li>其他 {@code #include} —— 编译期报错</li>
  *   <li>{@code #ifdef/#if/#pragma/#undef} 等 —— 报错「本工具不支持」</li>
  *   <li>后续 {@code #define} 覆盖先前的（教材预置头先注入，用户同名宏自然生效）</li>
@@ -29,7 +29,7 @@ public final class MacroExpander {
 
     private static final Set<String> WHITELIST_HEADERS = Set.of(
             "stdio.h", "stdlib.h", "string.h", "math.h", "stddef.h", "stdbool.h", "time.h",
-            "ctype.h");
+            "ctype.h", "limits.h");
 
     private MacroExpander() {
     }

@@ -9,3 +9,7 @@ typedef int ElemType;
 #define EOF (-1)         /* getchar() 读到结尾时的返回值 */
 #define TRUE 1
 #define FALSE 0
+/* limits.h 常用常量（32 位 int，TASK-0025） */
+#define INT_MAX 2147483647
+#define INT_MIN (-2147483647 - 1)
+#define UINT_MAX 4294967295

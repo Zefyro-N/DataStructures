@@ -69,7 +69,6 @@ public final class CodeSniffer {
         BANNED_FN.put("ifstream", new String[]{"ifstream", "本工具不做文件 IO"});
         BANNED_FN.put("ofstream", new String[]{"ofstream", "本工具不做文件 IO"});
         BANNED_FN.put("system", new String[]{"system（调用外部命令）", "本工具不执行外部命令"});
-        BANNED_FN.put("exit", new String[]{"exit()", "用 return 结束程序"});
 
         ADAPT_INPUT_FN.put("gets", new String[]{
                 "本工具不支持 gets（已被 C 标准废弃，而且不安全）", READ_WORD_OR_LINE});

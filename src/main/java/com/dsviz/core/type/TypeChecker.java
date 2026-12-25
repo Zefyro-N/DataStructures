@@ -67,7 +67,7 @@ public final class TypeChecker {
 
     /** 内建函数（TASK-0005 起含 scanf / rand / srand / time / string.h 五函数）。 */
     private static final Set<String> BUILTINS = Set.of(
-            "printf", "sprintf", "malloc", "free", "sizeof",
+            "printf", "sprintf", "malloc", "free", "sizeof", "exit",
             "scanf", "rand", "srand", "time",
             "strlen", "strcpy", "strcmp", "strcat", "memset",
             "getchar", "putchar",
@@ -78,7 +78,7 @@ public final class TypeChecker {
      * <p>注意：{@code rand/srand/scanf/time} 已在 TASK-0005 转正，不再在这里。
      */
     private static final Set<String> BANNED = Set.of(
-            "system", "fopen", "fclose", "fread", "fwrite", "fprintf", "fscanf", "exit",
+            "system", "fopen", "fclose", "fread", "fwrite", "fprintf", "fscanf",
             "puts", "exec", "fork", "remove", "rename");
     // 输入类不支持的函数（gets / fgets / sscanf / getline / getch / getche）由
     // CodeSniffer.ADAPT_INPUT_FN 给出准确原因 + 改法（TASK-0024：不在这里泛化成"文件 IO"）

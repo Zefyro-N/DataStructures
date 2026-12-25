@@ -635,3 +635,14 @@ Owner 实际使用后判定"用不到" ⇒ 连根拔除（不是隐藏、不是�
 | 测例更新 | `HuffmanTreeAndViewHintsTest.assertFrameEdgesOk` 与 `ViewRootAndMatrixVerdictTest.fakeVisualizationGuardStillBites`：TREE 的「边数 = 结点数-1」改判**结构边**（`lchild/rchild` 计数），thread 边不计；并校验每条边端点都是本帧结点 |
 | 输入引导（`CodeSniffer.ADAPT_INPUT_FN`） | 集中一处：`gets`（C 标准废弃 + 不安全）、`fgets`（FILE* 文件 IO 不在子集）、`sscanf`（字符串解析）、`getline`（POSIX 扩展）、`getch/getche`（conio.h 非标准）→ 返回 `outOfScope=false`（② NEEDS_ADAPT）+ 原因 + 可照抄改法（`scanf("%s", buf)` / `getchar` 循环）；`scanf` 后紧跟字符串字面量含 `%[` → 同样在嗅探阶段拦（②）。`TypeChecker.BANNED` 移除 `gets/getch`（避免「不做文件 IO / 系统调用」误导）。`cin`/`iostream` 等 C++ 仍 ③ 不变。`Interpreter.doScanf` 的 `%[` 报错补 getchar 改法 hint |
 | 验证 | 257 测试（新增 `TreeRootGuidanceTest` 13 条）；`thr-user.c` 根 T 落 A(0x0F80)、6 结点不重叠、5 条线索虚线；56 示例布局回归通过 |
+
+---
+
+## 30. `<limits.h>` 与 `exit()`（TASK-0025）
+
+| 项 | 内容 |
+|---|---|
+| `<limits.h>` | `MacroExpander.WHITELIST_HEADERS` 加 `"limits.h"`（静默忽略，行号不变）；`preamble.c` 增 `INT_MAX 2147483647`、`INT_MIN (-2147483647 - 1)`、`UINT_MAX 4294967295`（与 `sizeof(int)=4` 一致；`limits.h` 写不写都能用） |
+| `exit(status)` | `Builtins.NAMES` + `TypeChecker.BUILTINS` 转正；`CodeSniffer.BANNED_FN` 与 `TypeChecker.BANNED` 去掉 `exit`。`Interpreter.doExit`：`eval(status)` → `emit(Kind.SYSCALL, "调用 exit(n)，程序结束")` → 抛私有 `ExitSignal(status)`（无栈、无 `DsvizError`）；`invoke()` 捕获 `ExitSignal` 返回 `Value.ofInt(status)` ⇒ 程序正常结束、后续语句/调用一条不执行、不发 RETURN 帧；`Event` 契约零改动 |
+| 与 return 的区别 | `return` 只结束当前函数（RETURN 帧、回调用者）；`exit` 结束整个程序（不返回调用者） |
+| 验证 | `LimitsAndExitTest` 6 条（limits 值/白名单/exit(1)/exit(0)+子函数 exit(2)/三档判定/Owner `huffman-user.c` 原样 4 模式：1→542 帧 WPL=35、4→537/190000、2→386/21、3→3930 帧）；257 → 263 |

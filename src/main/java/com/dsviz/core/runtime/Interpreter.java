@@ -85,6 +85,16 @@ public final class Interpreter {
         }
     }
 
+    /** {@code exit(status)}（TASK-0025）：跳穿所有帧、正常结束整个程序（不是错误）。 */
+    private static final class ExitSignal extends RuntimeException {
+        final int status;
+
+        ExitSignal(int status) {
+            super(null, null, false, false);
+            this.status = status;
+        }
+    }
+
     private final Mem mem = new Mem();
     private final Allocator allocator = new Allocator();
     private final Budget budget;
@@ -194,7 +204,13 @@ public final class Interpreter {
         if (f == null || !f.isDefinition()) {
             throw DsvizError.compile(0, 0, "找不到函数 '" + name + "' 的定义", "入口函数必须在用户代码里定义。");
         }
-        return callUser(f, args, f.line, f.col);
+        try {
+            return callUser(f, args, f.line, f.col);
+        } catch (ExitSignal ex) {
+            // exit(status)：立即结束整个程序，**不是错误**（不产生 DsvizError、不发 RETURN 帧）；
+            // 最后一条事件就是 doExit 发出的 SYSCALL「调用 exit(n)，程序结束」。
+            return Value.ofInt(ex.status);
+        }
     }
 
     // ============================ 调用 ============================
@@ -1520,6 +1536,20 @@ public final class Interpreter {
         allocator.free(addr, size);
         emit(Kind.FREE, c.line, c.col, "free(" + hex(addr) + ")", null);
         return Value.ofInt(0);
+    }
+
+    /**
+     * {@code void exit(int status)}（TASK-0025 §二-2）：<b>立即结束整个程序</b>（正常结束，不是错误）。
+     *
+     * <p>在调用处发一条 {@code Kind.SYSCALL} 帧（{@code note = 调用 exit(n)，程序结束}），
+     * 然后抛 {@link ExitSignal} 跳穿所有帧 —— 之后的语句/调用一条都不再执行。
+     * 与 {@code return} 的区别：{@code return} 只结束当前函数（发 RETURN 帧、回到调用者）；
+     * {@code exit} 结束整个程序（不返回任何调用者）。
+     */
+    Value doExit(Ast.Call c) {
+        int status = c.args.isEmpty() ? 0 : eval(c.args.get(0)).asInt();
+        emit(Kind.SYSCALL, c.line, c.col, "调用 exit(" + status + ")，程序结束", null);
+        throw new ExitSignal(status);
     }
 
     private int internString(String s) {
